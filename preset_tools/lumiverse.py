@@ -531,7 +531,10 @@ def find_lumiverse_root(path: Optional[str] = None) -> Path:
         for parent in [cand, *cand.parents]:
             if _looks_like_lumiverse(parent):
                 return parent
-
+            for sibling_name in ("Lumiverse-Backend", "Lumiverse"):
+                sibling = parent / sibling_name
+                if _looks_like_lumiverse(sibling):
+                    return sibling
     raise FileNotFoundError(
         "could not locate a Lumiverse checkout. Pass `root=`, set "
         "PRESET_TOOLS_LUMIVERSE_ROOT, or run from inside the checkout."

@@ -765,6 +765,22 @@ def update_prompt_variable(
     return var_def
 
 
+_VAR_REF_MACROS = (
+    "var", "getvar",
+    "varDefault", "promptVar", "presetVar",
+    "promptVarDefault", "presetVarDefault",
+)
+
+
+def count_variable_references(content: str, var_name: str) -> int:
+    """Count macro references to ``var_name`` in ``content`` (including sub-syntax like ``::ison::``)."""
+    if not content or not var_name:
+        return 0
+    macros = "|".join(_VAR_REF_MACROS)
+    ref_re = re.compile(r"\{\{(?:" + macros + r")::" + re.escape(var_name) + r"(?=\}\}|::)")
+    return len(ref_re.findall(content))
+
+
 def list_prompt_variables(preset: dict) -> list[dict]:
     """
     Return every block's prompt variables with a compact summary of each
@@ -785,9 +801,8 @@ def list_prompt_variables(preset: dict) -> list[dict]:
                 'type': v.get('type'),
                 'default': v.get('defaultValue'),
                 'option_ids': [o.get('id') for o in (v.get('options') or [])] or None,
-                'macro_in_content': (
-                    name is not None
-                    and (f'{{{{var::{name}}}}}' in content or f'{{{{getvar::{name}}}}}' in content)
+                'macro_in_content': bool(
+                    name is not None and count_variable_references(content, name) > 0
                 ),
             })
         out.append({'block': block.get('name'), 'variables': entries})
@@ -808,14 +823,6 @@ def remove_prompt_variable(preset: dict, block_name: str, var_name: str) -> dict
         if var.get('name') == var_name:
             return variables.pop(i)
     raise ValueError(f"Variable '{var_name}' not found in block '{block_name}'")
-
-
-_VAR_REF_MACROS = (
-    "var", "getvar",
-    "varDefault", "promptVar", "presetVar",
-    "promptVarDefault", "presetVarDefault",
-)
-
 
 def rewrite_variable_references(preset: dict, old_name: str, new_name: str) -> dict:
     """Rewrite every macro reference to a renamed prompt variable.

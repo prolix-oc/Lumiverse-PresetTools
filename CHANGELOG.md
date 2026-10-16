@@ -34,6 +34,16 @@
 - Docs: corrected stale severities in the diagnostics table (unclosed-if,
   empty-macro, else-outside-if, else-if-unsupported, and orphan-close are
   errors, not warnings) and documented the new tool and check.
+- Offline renderer & variable inspection fixes:
+  - `render.py`: support `{{var::name::ison::key1,key2,…}}` (and `promptVar` /
+    `presetVar` aliases) in `render_preset` and `render_block`.
+  - `render.py`: guard `_h_if` unary `!` negation against `!=` so an empty
+    left-hand side (`{{if::{{var::x}} != val}}` when `x` resolves to `""`) is
+    evaluated as inequality instead of negated truthiness.
+  - `blocks.py`: `list_prompt_variables` (`macro_in_content`) now detects
+    `::ison::` sub-syntax and `promptVar` / `presetVar` / `varDefault` aliases.
+  - `lumiverse.py`: `find_lumiverse_root` now checks sibling `Lumiverse-Backend`
+    / `Lumiverse` directories when walking parent paths.
 
 ## 0.1.0 — 2026-08-15
 

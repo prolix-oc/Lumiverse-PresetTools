@@ -126,6 +126,51 @@ class RenderBlockTests(unittest.TestCase):
         out = render_block(_preset(), "Gated", RenderEnv.empty(), tokenize=False)
         self.assertEqual(out["index"], 2)
 
+    def test_render_block_supports_multiselect_ison_and_empty_lhs_ne(self):
+        preset = {
+            "blocks": [
+                {
+                    "id": "b1",
+                    "name": "Config",
+                    "enabled": True,
+                    "content": "",
+                    "variables": [
+                        {
+                            "id": "v1", "name": "mods", "type": "multiselect",
+                            "defaultValue": ["a"],
+                            "options": [
+                                {"id": "a", "label": "A", "value": "Alpha"},
+                                {"id": "b", "label": "B", "value": "Beta"},
+                            ],
+                        },
+                        {
+                            "id": "v2", "name": "tier", "type": "select",
+                            "defaultValue": "off",
+                            "options": [
+                                {"id": "off", "label": "Off", "value": ""},
+                                {"id": "max", "label": "Max", "value": "max"},
+                            ],
+                        },
+                    ],
+                },
+                {
+                    "id": "b2",
+                    "name": "Check",
+                    "enabled": True,
+                    "content": "{{if::{{var::mods::ison::a,b}}}}AB{{/if}}|{{if::{{var::tier}} != max}}NOT_MAX{{/if}}",
+                },
+            ]
+        }
+        out_default = render_block(preset, "Check", RenderEnv.empty(), tokenize=False)
+        self.assertEqual(out_default["text"], "|NOT_MAX")
+
+        out_overridden = render_block(
+            preset, "Check", RenderEnv.empty(),
+            prompt_var_overrides={"mods": ["a", "b"], "tier": "max"},
+            tokenize=False,
+        )
+        self.assertEqual(out_overridden["text"], "AB|")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -100,6 +100,7 @@ class RenderEnv:
     glob: dict = field(default_factory=dict)         # {{$x}} scope
     chatvars: dict = field(default_factory=dict)     # {{@x}} scope
     prompt_var_defaults: dict = field(default_factory=dict)
+    prompt_var_selections: dict = field(default_factory=dict)
     seed: int = 1234
     now: Optional[datetime] = None
     unknown_policy: str = "keep"                     # 'keep' | 'blank'
@@ -335,6 +336,14 @@ class Evaluator:
         if role in ("read",):
             if not key:
                 return ""
+            if (
+                ctx.name.lower() in ("var", "promptvar", "presetvar")
+                and len(ctx.args) > 1
+                and ctx.args[1].strip().lower() == "ison"
+            ):
+                return _resolve_ison_query(
+                    self.env, key, ctx.args[2] if len(ctx.args) > 2 else ""
+                )
             if key in m:
                 return m[key]
             # prompt-var fallback for {{var::x}} (local) when not yet set
@@ -502,7 +511,7 @@ def _h_if(c: _Ctx) -> str:
         if nxt != cond:
             cond = nxt
     negate = False
-    if cond.startswith("!"):
+    if cond.startswith("!") and not cond.startswith("!="):
         negate = True
         cond = cond[1:].strip()
     cond = _resolve_inline_shorthands(cond, c.env)
@@ -929,6 +938,67 @@ def _resolve_prompt_vars(preset: dict, overrides: dict) -> tuple[dict, dict, dic
     return defaults, flat, per_block
 
 
+def _resolve_ison_query(env: RenderEnv, key: str, raw_list: str) -> str:
+    """Evaluate {{var::name::ison::key1,key2,…}} (AND semantics over selected option IDs)."""
+    raw = raw_list.strip()
+    if not raw:
+        return "true"
+    wanted = [s.strip() for s in raw.split(",") if s.strip()]
+    if not wanted:
+        return "true"
+    current = env.prompt_var_selections.get(key)
+    if not isinstance(current, (list, set, tuple)):
+        return "false"
+    selected = set(current)
+    return "true" if all(item in selected for item in wanted) else "false"
+
+
+def _coerce_multiselect_ids(defn: dict, override) -> list[str]:
+    """Return ordered selected option IDs for a multiselect prompt variable."""
+    options = [o for o in (defn.get("options") or []) if isinstance(o, dict)]
+    valid = {o.get("id") for o in options}
+    if isinstance(override, list):
+        raw_ids = [str(x) for x in override]
+    elif override is None:
+        dv = defn.get("defaultValue")
+        raw_ids = [str(x) for x in dv] if isinstance(dv, list) else []
+    elif isinstance(override, str) and override.strip():
+        raw_ids = [s.strip() for s in override.split(",") if s.strip()]
+    else:
+        raw_ids = []
+    selected = {x for x in raw_ids if x in valid}
+    return [o.get("id") for o in options if o.get("id") in selected]
+
+
+def _resolve_prompt_var_selections(preset: dict, overrides: dict) -> tuple[dict, dict]:
+    """Resolve selected option ID lists for multiselect prompt variables."""
+    stored = stored_prompt_vars(preset)
+    flat_selections: dict = {}
+    per_block_selections: dict = {}
+    for b in preset_blocks(preset):
+        if not b.get("enabled"):
+            continue
+        bid = b.get("id")
+        bucket = stored.get(bid, {}) if isinstance(bid, str) else {}
+        pb_sel: dict = {}
+        for v in (b.get("variables") or []):
+            name = v.get("name")
+            if not name or v.get("type") != "multiselect":
+                continue
+            if name in overrides:
+                raw = overrides[name]
+            elif isinstance(bucket, dict) and name in bucket:
+                raw = bucket[name]
+            else:
+                raw = None
+            ids = _coerce_multiselect_ids(v, raw)
+            pb_sel[name] = ids
+            flat_selections[name] = ids
+        if pb_sel and isinstance(bid, str):
+            per_block_selections[bid] = pb_sel
+    return flat_selections, per_block_selections
+
+
 def _coerce_prompt_var(defn: dict, override) -> str:
     """Coerce a prompt-variable value to its rendered form (mirrors the
     backend's ``coercePromptVariable`` — select/multiselect map option ids to
@@ -1031,7 +1101,9 @@ def render_preset(preset: dict, env: Optional[RenderEnv] = None, *,
     that had no value and followed the unknown policy)."""
     env = env or RenderEnv.sample()
     defaults, flat, per_block = _resolve_prompt_vars(preset, prompt_var_overrides or {})
+    flat_sel, per_block_sel = _resolve_prompt_var_selections(preset, prompt_var_overrides or {})
     env.prompt_var_defaults.update(defaults)
+    env.prompt_var_selections.update(flat_sel)
     for name, val in flat.items():
         env.local[name] = val
 
@@ -1051,10 +1123,15 @@ def render_preset(preset: dict, env: Optional[RenderEnv] = None, *,
         # renders (mirrors withPromptBlockContext), restoring afterward so a
         # same-named definition in another block can't shadow it.
         block_values = per_block.get(b.get("id"), {})
+        block_selections = per_block_sel.get(b.get("id"), {})
         saved: dict = {}
+        saved_sel: dict = {}
         for name, val in block_values.items():
             saved[name] = (name in env.local, env.local.get(name))
             env.local[name] = val
+        for name, ids in block_selections.items():
+            saved_sel[name] = (name in env.prompt_var_selections, env.prompt_var_selections.get(name))
+            env.prompt_var_selections[name] = ids
         try:
             text = render_text(content, env)
         finally:
@@ -1063,6 +1140,11 @@ def render_preset(preset: dict, env: Optional[RenderEnv] = None, *,
                     env.local[name] = prior
                 else:
                     env.local.pop(name, None)
+            for name, (existed, prior) in saved_sel.items():
+                if existed:
+                    env.prompt_var_selections[name] = prior
+                else:
+                    env.prompt_var_selections.pop(name, None)
         text = _normalize_block_text(text)
         if not text:
             continue
@@ -1116,7 +1198,9 @@ def render_block(preset: dict, name: str, env: Optional[RenderEnv] = None, *,
     """
     env = env or RenderEnv.sample()
     defaults, flat, per_block = _resolve_prompt_vars(preset, prompt_var_overrides or {})
+    flat_sel, per_block_sel = _resolve_prompt_var_selections(preset, prompt_var_overrides or {})
     env.prompt_var_defaults.update(defaults)
+    env.prompt_var_selections.update(flat_sel)
     for key, val in flat.items():
         env.local[key] = val
     for key, val in (variables or {}).items():
@@ -1133,10 +1217,15 @@ def render_block(preset: dict, name: str, env: Optional[RenderEnv] = None, *,
     def _render_one(b) -> str:
         # Mirror render_preset's per-block prompt-variable overlay.
         block_values = per_block.get(b.get("id"), {})
+        block_selections = per_block_sel.get(b.get("id"), {})
         saved: dict = {}
+        saved_sel: dict = {}
         for key, val in block_values.items():
             saved[key] = (key in env.local, env.local.get(key))
             env.local[key] = val
+        for key, ids in block_selections.items():
+            saved_sel[key] = (key in env.prompt_var_selections, env.prompt_var_selections.get(key))
+            env.prompt_var_selections[key] = ids
         try:
             return render_text(b.get("content") or "", env)
         finally:
@@ -1145,6 +1234,11 @@ def render_block(preset: dict, name: str, env: Optional[RenderEnv] = None, *,
                     env.local[key] = prior
                 else:
                     env.local.pop(key, None)
+            for key, (existed, prior) in saved_sel.items():
+                if existed:
+                    env.prompt_var_selections[key] = prior
+                else:
+                    env.prompt_var_selections.pop(key, None)
 
     prior_rendered = 0
     if with_prior_state:

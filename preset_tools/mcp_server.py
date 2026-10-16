@@ -42,6 +42,7 @@ from .backup import auto_backup_enabled, backup_file, list_backups, restore_back
 from .blocks import (
     add_prompt_variable,
     clone_block,
+    count_variable_references,
     delete_block,
     find_block,
     find_block_index,
@@ -2260,7 +2261,7 @@ async def preset_update_prompt_variable(
             old_macro = "{{var::" + var_name + "}}"
             new_macro = "{{var::" + new_name + "}}"
             content = block.get("content") or ""
-            old_refs = content.count(old_macro) + content.count("{{getvar::" + var_name + "}}")
+            old_refs = count_variable_references(content, var_name)
             if rewrite_references:
                 rewritten = rewrite_variable_references(preset, var_name, new_name)
                 if rewritten["content_references"] or rewritten["stored_values"]:

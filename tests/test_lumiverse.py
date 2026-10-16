@@ -147,6 +147,71 @@ class CoercionConsistencyTest(unittest.TestCase):
         self.assertEqual(result.text, "favor a slow burn\n\nkeep the banter sharp")
 
 
+    def test_multiselect_ison_query_in_offline_renderer(self):
+        preset = {
+            "blocks": [
+                {
+                    "id": "b1",
+                    "name": "Tags",
+                    "enabled": True,
+                    "content": (
+                        "{{if::{{var::tags::ison::slow-burn}}}}SLOW{{/if}}|"
+                        "{{if::{{var::tags::ison::slow-burn,banter}}}}BOTH{{/if}}|"
+                        "{{if::{{promptVar::tags::ison::dark}}}}DARK{{/if}}"
+                    ),
+                    "variables": [
+                        {
+                            "id": "v1", "name": "tags", "type": "multiselect",
+                            "defaultValue": ["slow-burn"],
+                            "options": [
+                                {"id": "slow-burn", "label": "Slow Burn", "value": "favor a slow burn"},
+                                {"id": "banter", "label": "Banter", "value": "keep the banter sharp"},
+                                {"id": "dark", "label": "Dark", "value": "lean dark"},
+                            ],
+                        }
+                    ],
+                }
+            ]
+        }
+        default_res = render_preset(preset, RenderEnv.empty(), tokenize=False)
+        self.assertEqual(default_res.text, "SLOW||")
+
+        both_res = render_preset(
+            preset, RenderEnv.empty(), tokenize=False,
+            prompt_var_overrides={"tags": ["slow-burn", "banter"]},
+        )
+        self.assertEqual(both_res.text, "SLOW|BOTH|")
+
+    def test_if_not_equal_with_empty_lhs_does_not_misparse_as_negation(self):
+        preset = {
+            "blocks": [
+                {
+                    "id": "b1",
+                    "name": "Slow Burn",
+                    "enabled": True,
+                    "content": "{{if::{{var::nsfw_on}} != peak_degeneracy}}SLOW_BURN{{/if}}",
+                    "variables": [
+                        {
+                            "id": "v1", "name": "nsfw_on", "type": "select",
+                            "defaultValue": "off",
+                            "options": [
+                                {"id": "off", "label": "Off", "value": ""},
+                                {"id": "peak_degeneracy", "label": "Peak", "value": "peak_degeneracy"},
+                            ],
+                        }
+                    ],
+                }
+            ]
+        }
+        off_res = render_preset(preset, RenderEnv.empty(), tokenize=False)
+        self.assertEqual(off_res.text, "SLOW_BURN")
+
+        peak_res = render_preset(
+            preset, RenderEnv.empty(), tokenize=False,
+            prompt_var_overrides={"nsfw_on": "peak_degeneracy"},
+        )
+        self.assertEqual(peak_res.text, "")
+
 @unittest.skipUnless(_HAS_LIVE, "no live Lumiverse checkout + bun available")
 class LiveRenderTest(unittest.TestCase):
     def test_render_sample_preset_matches_offline(self):

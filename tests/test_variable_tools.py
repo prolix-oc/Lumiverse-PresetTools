@@ -179,15 +179,26 @@ class BlocksVariableTest(unittest.TestCase):
             update_prompt_variable(preset, "Utilities", "b", {"name": "a"})
 
     def test_list_detects_macro_references(self):
-        preset = self._preset()
+        preset = {
+            "blocks": [{
+                "name": "Utilities",
+                "content": "{{var::cyoa_mode}} {{var::tags::ison::a}} {{promptVar::aliased}} toggle",
+            }]
+        }
         add_prompt_variable(preset, "Utilities", "cyoa_mode", "CYOA", "switch")
-        add_prompt_variable(preset, "Utilities", "unused", "Unused", "switch", )
+        add_prompt_variable(
+            preset, "Utilities", "tags", "Tags", "multiselect", default_value=["a"],
+            options=[{"id": "a", "label": "A", "value": "alpha"}],
+        )
+        add_prompt_variable(preset, "Utilities", "aliased", "Aliased", "switch")
+        add_prompt_variable(preset, "Utilities", "unused", "Unused", "switch")
         listed = list_prompt_variables(preset)
         self.assertEqual(len(listed), 1)
         by_name = {v["name"]: v for v in listed[0]["variables"]}
         self.assertTrue(by_name["cyoa_mode"]["macro_in_content"])
+        self.assertTrue(by_name["tags"]["macro_in_content"])
+        self.assertTrue(by_name["aliased"]["macro_in_content"])
         self.assertFalse(by_name["unused"]["macro_in_content"])
-
 
 class MCPVariableToolsTest(unittest.IsolatedAsyncioTestCase):
     async def test_insert_with_structured_options(self) -> None:
