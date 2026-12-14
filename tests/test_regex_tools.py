@@ -15,6 +15,7 @@ from preset_tools.regex_scripts import (
 )
 from preset_tools.mcp_server import (
     mcp,
+    regex_check_pattern,
     regex_create_script,
     regex_delete_script as mcp_regex_delete_script,
     regex_get_script,
@@ -111,6 +112,19 @@ class RegexHelpersTest(unittest.TestCase):
         self.assertEqual(scripts, [])
         self.assertEqual(kind, "preset")
         self.assertTrue(result["ok"])
+
+    def test_rejects_invalid_match_behavior_and_action_effects(self) -> None:
+        document = new_regex_export()
+        script = _script()
+        script["metadata"] = {"match_actions": ["move_top", "move_bottom"]}
+        action = script["actions"][0]
+        action["effects"] = [{"type": "draft", "mode": "append", "content": "Draft"}]
+        document["scripts"].append(script)
+
+        result = validate_regex_document(document)
+        self.assertFalse(result["ok"])
+        self.assertTrue(any("both move_top and move_bottom" in error for error in result["errors"]))
+        self.assertTrue(any("requires an effects-only action" in error for error in result["errors"]))
 
 
 class MCPRegexToolsTest(unittest.IsolatedAsyncioTestCase):
@@ -253,10 +267,10 @@ class MCPRegexToolsTest(unittest.IsolatedAsyncioTestCase):
             html_file = base / "card.html"
             rel = path.relative_to(Path.cwd()).as_posix()
 
-            pattern = r"<card>\s*(?<body>[\s\S]*?)\s*</card>"
-            html = '<section class="card">\n  $<body>\n</section>'
+            pattern = r"<card>\\n\s*(?<body>[\s\S]*?)\s*</card>"
+            html = '<section class="card">\r\n  $<body> {{user}} \\n \\t\\\" é\r\n</section>\r\n'
             pattern_file.write_text(pattern + "\n", encoding="utf-8")
-            html_file.write_text(html, encoding="utf-8")
+            html_file.write_bytes(html.encode("utf-8"))
 
             result = json.loads(
                 await regex_create_script(
@@ -375,25 +389,97 @@ class MCPRegexToolsTest(unittest.IsolatedAsyncioTestCase):
                 await regex_update_script(
                     path=rel,
                     identifier="old_card",
-                    updates={},
                     replace_string_file=html_file.relative_to(Path.cwd()).as_posix(),
                 )
             )
             self.assertFalse(failed["ok"])
             self.assertEqual(path.read_text(encoding="utf-8"), before)
 
-            html_file.write_text('<div>$<body></div>', encoding="utf-8")
+            template = '<div>$<body> {{user}} \\n</div>\r\n'
+            html_file.write_bytes(template.encode("utf-8"))
             updated = json.loads(
                 await regex_update_script(
                     path=rel,
                     identifier="old_card",
-                    updates={},
                     replace_string_file=html_file.relative_to(Path.cwd()).as_posix(),
+                    return_script=False,
                 )
             )
             self.assertTrue(updated["ok"])
+            self.assertNotIn("script", updated["result"])
+            self.assertEqual(updated["result"]["summary"]["replace_string_chars"], len(template))
             saved = json.loads(path.read_text(encoding="utf-8"))
-            self.assertEqual(saved["scripts"][0]["replace_string"], "<div>$<body></div>")
+            self.assertEqual(saved["scripts"][0]["replace_string"], template)
+
+    async def test_action_file_and_match_actions_round_trip(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            base = Path(tmpdir)
+            path = base / "cards.json"
+            action_file = base / "actions.json"
+            action = {"id": "next", "type": "effects", "effects": [
+                {"type": "set_state", "key": "last_route", "value": "$<route>"},
+                {"type": "draft", "mode": "append", "content": "Take $<route>"},
+                {"type": "fork"},
+            ]}
+            action_file.write_text(json.dumps([action]), encoding="utf-8")
+            created = json.loads(await regex_create_script(
+                str(path), "Route card", "route_card", r"<r>(?<route>.*?)</r>",
+                '<button data-regex-action="next">$<route></button>',
+                container="standalone", actions_file=str(action_file),
+                match_actions=["repeat_back"], options={"metadata": {"repeat_position": "start_nl", "other": 1}},
+            ))
+            self.assertTrue(created["ok"], created)
+            saved = created["result"]["script"]
+            self.assertEqual(saved["actions"][0]["title"], "")
+            self.assertEqual(saved["actions"][0]["effects"], action["effects"])
+            self.assertEqual(saved["metadata"]["match_actions"], ["repeat_back"])
+            self.assertFalse(any(item["severity"] != "info" for item in created["result"]["diagnostics"]))
+
+            current = json.loads(await regex_get_script(str(path), "route_card"))
+            updated = json.loads(await regex_update_script(
+                str(path), "route_card", match_actions=["move_bottom", "repeat_back"],
+                expected_revision=current["result"]["revision"],
+            ))
+            self.assertTrue(updated["ok"], updated)
+            self.assertEqual(updated["result"]["script"]["metadata"], {
+                "match_actions": ["move_bottom", "repeat_back"], "repeat_position": "start_nl", "other": 1,
+            })
+
+            before = path.read_bytes()
+            action["effects"][0]["value"] = "$<typo>"
+            action_file.write_text(json.dumps([action]), encoding="utf-8")
+            rejected = json.loads(await regex_update_script(str(path), "route_card", actions_file=str(action_file)))
+            self.assertFalse(rejected["ok"])
+            self.assertEqual(rejected["detail"]["findings"][0]["field"], "actions[0].effects[0].value")
+            self.assertEqual(path.read_bytes(), before)
+
+    async def test_preflight_with_files_matches_write_validation(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            base = Path(tmpdir)
+            pattern_file = base / "pattern.txt"
+            template = base / "replacement.txt"
+            pattern_file.write_text(r"{{char}}:(?<route>\w+)", encoding="utf-8")
+            template.write_text(r"{{setvar::route::$<route>}}\n", encoding="utf-8")
+            payload = json.loads(await regex_check_pattern(
+                flags="u", find_regex_file=str(pattern_file), replace_string_file=str(template),
+                substitute_macros="raw", sample_text="Dawn:forest",
+            ))
+            self.assertTrue(payload["result"]["valid"], payload)
+            self.assertEqual(payload["result"]["group_names"], ["route"])
+            self.assertIn("resolved find pattern", payload["result"]["render"])
+            self.assertNotIn("unescaped_replacement", [item["code"] for item in payload["result"]["diagnostics"]])
+
+    async def test_validate_retains_structural_errors_for_malformed_scripts(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            path = Path(tmpdir) / "broken.json"
+            document = new_regex_export()
+            document["scripts"] = [_script("valid"), {**_script("invalid"), "find_regex": 10, "flags": []}]
+            path.write_text(json.dumps(document), encoding="utf-8")
+            response = json.loads(await regex_validate(str(path)))
+            self.assertTrue(response["ok"], response)
+            self.assertFalse(response["result"]["ok"])
+            self.assertEqual(len(response["result"]["errors"]), 2)
+            self.assertIn("'find_regex' must be a string", response["result"]["errors"][0])
 
     async def test_update_repairs_escapes_in_updates_object(self) -> None:
         with tempfile.TemporaryDirectory(dir=Path.cwd()) as tmpdir:
@@ -434,7 +520,7 @@ class MCPRegexSchemaTest(unittest.TestCase):
         self.assertEqual(params["required"], ["path", "name", "script_id"])
         for prop in (
             "find_regex", "replace_string", "find_regex_file", "replace_string_file",
-            "repair_escapes", "strict",
+            "repair_escapes", "strict", "actions", "actions_file", "match_actions", "return_script",
         ):
             self.assertIn(prop, params["properties"])
         self.assertEqual(params["properties"]["container"]["default"], "auto")
@@ -444,11 +530,13 @@ class MCPRegexSchemaTest(unittest.TestCase):
     def test_update_schema_accepts_structured_patch(self) -> None:
         params = mcp._tool_manager._tools["regex_update_script"].parameters
 
-        self.assertEqual(params["required"], ["path", "identifier", "updates"])
-        self.assertEqual(params["properties"]["updates"]["type"], "object")
+        self.assertEqual(params["required"], ["path", "identifier"])
+        self.assertIn("object", {option["type"] for option in params["properties"]["updates"]["anyOf"]})
         for prop in ("find_regex_file", "replace_string_file", "repair_escapes", "strict"):
             self.assertIn(prop, params["properties"])
 
     def test_check_pattern_tool_registered(self) -> None:
         params = mcp._tool_manager._tools["regex_check_pattern"].parameters
-        self.assertEqual(params["required"], ["pattern"])
+        self.assertNotIn("pattern", params.get("required", []))
+        for arg in ("find_regex_file", "replace_string_file", "actions_file", "match_actions"):
+            self.assertIn(arg, params["properties"])

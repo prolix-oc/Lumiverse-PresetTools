@@ -201,6 +201,11 @@ class ReplacementRefsTest(unittest.TestCase):
         findings = rl.check_replacement_refs("$<anything>", [], 0)
         self.assertIn("defines no named groups", findings[0]["message"])
 
+    def test_capture_tokens_use_ascii_digits_and_mode_specific_fallback(self):
+        self.assertEqual(rl.check_replacement_refs("$² $١ $0 $$1", [], 0), [])
+        self.assertEqual(codes(rl.check_replacement_refs("$09", [], 1)), ["numeric_ref_out_of_range"])
+        self.assertEqual(codes(rl.check_replacement_refs("$12", [], 1, native=False)), ["numeric_ref_out_of_range"])
+
 
 class EngineTest(unittest.TestCase):
     def setUp(self):
@@ -211,7 +216,7 @@ class EngineTest(unittest.TestCase):
         self.assertEqual(rl.engine_compile(r"(?<a>x)", "g"), {"ok": True})
         result = rl.engine_compile("[unclosed", "g")
         self.assertFalse(result["ok"])
-        self.assertIn("Unterminated", result["message"])
+        self.assertRegex(result["message"], r"(?i)(unterminated|missing terminating).*character class")
 
     def test_compile_many_batch(self):
         results = rl.engine_compile_many([(r"a", "g"), (r"(b", "g")])
@@ -224,6 +229,29 @@ class EngineTest(unittest.TestCase):
         self.assertTrue(result["ok"])
         self.assertEqual(result["rendered"], "x [hi] y")
         self.assertEqual(result["matches"][0]["groups"], {"body": "hi"})
+
+    def test_render_move_and_repeat_actions(self):
+        if rl.engine_kind() != "node":
+            self.skipTest("render requires a Node-compatible runtime")
+        pattern = r"<r>(?<route>\w+)</r>"
+        replacement = "[$<route>]"
+        result = rl.engine_render(
+            pattern, "g", replacement, "before<r>forest</r>after<r>castle</r>",
+            metadata={"match_actions": ["move_top"]},
+        )
+        self.assertEqual(result["rendered"], "[forest]\nbeforeafter<r>castle</r>")
+        self.assertEqual(len(result["matches"]), 1)
+        result = rl.engine_render(
+            pattern, "g", replacement, "current", previous_text="<r>forest</r>",
+            metadata={"match_actions": ["repeat_back"], "repeat_position": "end_nl"},
+        )
+        self.assertEqual(result["rendered"], "current\n[forest]")
+        self.assertFalse(result["matched"])
+        result = rl.engine_render(
+            pattern, "g", replacement, "<r>castle</r>", previous_text="<r>forest</r>",
+            metadata={"match_actions": ["repeat_back"], "repeat_raw_match": True},
+        )
+        self.assertEqual(result["rendered"], "[castle]")
 
 
 class LintScriptTest(unittest.TestCase):
@@ -244,7 +272,22 @@ class LintScriptTest(unittest.TestCase):
         script = self._script(actions=[{"id": "c", "type": "send", "title": "$<body>", "content": "$<boby>"}])
         findings = rl.lint_script(script, use_engine=False)
         self.assertEqual(codes(findings, "error"), ["unknown_group_ref"])
-        self.assertEqual(findings[0]["field"], "actions[0].content")
+        self.assertEqual(next(f["field"] for f in findings if f["severity"] == "error"), "actions[0].content")
+        self.assertIn("unbound_action", codes(findings, "warning"))
+
+    def test_checks_multi_select_and_effect_template_refs(self):
+        script = self._script(
+            target=["prompt"],
+            replace_string='<button data-regex-action="go">Go</button><button data-regex-action="typo">Other</button>',
+            actions=[{"id": "go", "type": "effects", "cost": "$7", "limit": "$<none>", "effects": [
+                {"type": "draft", "mode": "replace", "content": "$<missing>"}, {"type": "fork"},
+            ]}],
+        )
+        findings = rl.lint_script(script, use_engine=False)
+        self.assertEqual([f["field"] for f in findings if f["severity"] == "error"], [
+            "actions[0].cost", "actions[0].limit", "actions[0].effects[0].content",
+        ])
+        self.assertEqual(codes(findings, "warning"), ["undefined_action", "action_requires_display"])
 
     def test_engine_downgrades_structural_false_positives(self):
         # "]]" outside a class is legal JS; if the structural linter ever
@@ -260,6 +303,12 @@ class LintScriptTest(unittest.TestCase):
             self.skipTest("no JavaScript engine available")
         findings = rl.lint_script(self._script(find_regex="(?<x>a){2,1}"), use_engine=True)
         self.assertIn("engine_syntax_error", codes(findings, "error"))
+
+    def test_engine_captures_override_approximate_group_names(self):
+        if rl.engine_kind() != "node":
+            self.skipTest("exact capture metadata requires a Node-compatible runtime")
+        findings = rl.lint_script(self._script(find_regex=r"(?<\u0078>a)", flags="gu", replace_string="$<x>"))
+        self.assertEqual(codes(findings, "error"), [])
 
 
 class CorpusRegressionTest(unittest.TestCase):

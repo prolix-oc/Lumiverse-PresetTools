@@ -15,10 +15,11 @@ groups — and nothing used to catch it before the file was saved.
 
 This package is stout about that by default and transparent about it:
 
-- **File-based payloads.** `regex_create_script` / `regex_update_script` /
-  variable tools accept `*_file` paths (paths to `.txt`/`.json`/`.html` files)
-  so big or escape-sensitive content never has to round-trip through JSON
-  string escaping at all.
+- **File-based regex payloads.** Write long HTML or macro text to a UTF-8
+  `.html` or `.txt` file and pass `replace_string_file` to `regex_check_pattern`,
+  `regex_create_script`, or `regex_update_script`. A replacement-only edit
+  needs just `path`, `identifier`, and `replace_string_file`. The MCP embeds
+  the file contents verbatim in the export.
 - **Auto-repair with receipts.** Over-escaped backslashes, literal delimiters,
   smart quotes, mangled JSON payloads, and Python-isms are repaired
   automatically, and every repair is reported in the response's
@@ -27,6 +28,9 @@ This package is stout about that by default and transparent about it:
   (Node.js, with an osascript fallback on macOS), capture-group references
   (`$<name>`, `$1`) are checked against the pattern's groups, and variable
   defaults are checked against their options.
+- **Lumiverse actions.** Set match behavior with `match_actions` and attach
+  `send`, `append`, or `effects` actions to replacement HTML. Use `actions_file`
+  for action lists in JSON.
 - **Strict gates.** With `strict=true` (the default), a failed validation
   leaves the file untouched and tells you why.
 
@@ -43,7 +47,7 @@ This package is stout about that by default and transparent about it:
 | Validation & compare | `preset_validate`, `preset_compare`, `preset_diff`, `preset_check_seals`, `preset_set_seal`, `preset_mass_seal` |
 | Rendering & tokens | `preset_render`, `preset_render_block`, `preset_extract_macros`, `preset_macro_reference`, `preset_token_count`, `preset_count_tokens`, `preset_dump_enabled` |
 | Backups | `preset_backup`, `preset_list_backups`, `preset_restore_backup` |
-| Character cards | `character_card_read`, `character_card_get_summary`, `character_card_get_field`, `character_card_field_stats`, `character_card_set_field`, `character_card_set_fields`, `character_card_validate` |
+| Character cards | `character_card_create`, `character_card_read`, `character_card_get_summary`, `character_card_get_field`, `character_card_field_stats`, `character_card_set_field`, `character_card_set_fields`, `character_card_validate` |
 
 Full tool documentation lives in [`preset_tools/README.md`](preset_tools/README.md),
 and the bundled Lumiverse macro digest in

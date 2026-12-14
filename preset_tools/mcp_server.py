@@ -94,8 +94,15 @@ from .regex_lint import (
     lint_script,
     normalize_pattern_input,
     normalize_replacement_input,
+    regex_pattern_for_validation,
 )
 from .regex_scripts import (
+    RegexMacroMode,
+    RegexMatchAction,
+    RegexPlacement,
+    RegexRepeatPosition,
+    RegexScope,
+    RegexTarget,
     delete_regex_script as _delete_regex_script,
     find_regex_script,
     insert_regex_script,
@@ -105,6 +112,7 @@ from .regex_scripts import (
     script_summary,
     update_regex_script,
     validate_regex_document,
+    validate_regex_script,
 )
 from .validate import _SEV_RANK, validate_file, variable_report
 from .variable_lint import (
@@ -122,6 +130,12 @@ from . import character as _char
 mcp = FastMCP(
     "preset_tools_mcp",
     instructions=(
+        "For multiline regex replacements, write the HTML or text to a workspace .html or .txt file "
+        "with your file editor, then pass its path as replace_string_file to regex_check_pattern, "
+        "regex_create_script, or regex_update_script. Pass just the path and omit inline replace_string. "
+        "For interactive cards use actions or actions_file and matching data-regex-action attributes. "
+        "Use character_card_create for a new character JSON file. For long character fields, write UTF-8 "
+        "files and pass a field_files mapping, such as description to description.txt. "
         "Preset writes are serialized per file and committed atomically. "
         "Every successful write returns its revision. You may issue multiple "
         "independent writes to the same preset in one turn: they are safely "
@@ -153,7 +167,7 @@ RevisionArg = Annotated[
     Optional[str],
     Field(
         description=(
-            "Optional SHA-256 revision returned by a prior write. When supplied, "
+            "Optional SHA-256 revision returned by a prior read or write. When supplied, "
             "the edit is rejected with RevisionConflict unless the file is still "
             "at exactly that revision. Omit for an intent-based edit that should "
             "be serialized against the latest saved preset."
@@ -174,6 +188,13 @@ def _resolve_path(path: str) -> Path:
     if p.is_absolute():
         return p.resolve()
     return (WORKSPACE_ROOT / path).resolve()
+
+
+def _read_utf8_input(path: str, field: str) -> str:
+    try:
+        return _resolve_path(path).read_bytes().decode("utf-8")
+    except (OSError, ValueError) as exc:
+        raise ValueError(f"Could not read {field} {path!r} as UTF-8: {exc}") from exc
 
 
 def _revision(path: Path) -> Optional[str]:
@@ -1053,6 +1074,57 @@ async def preset_diff(
 # Regex script tools
 # ---------------------------------------------------------------------------
 
+RegexDocumentArg = Annotated[str, Field(
+    description="Path to the preset JSON or standalone Lumiverse regex export. Relative paths use the MCP workspace.",
+    min_length=1,
+)]
+RegexPatternFileArg = Annotated[Optional[str], Field(
+    description="Path to a workspace UTF-8 .txt file containing the bare JavaScript pattern body. Surrounding whitespace is trimmed and backslashes are preserved.",
+    min_length=1,
+)]
+RegexReplacementFileArg = Annotated[Optional[str], Field(
+    description="Preferred for multiline HTML, text, and macro templates. Write a UTF-8 .html or .txt file first and pass only its workspace path here. Omit inline replace_string (including in updates). File contents are embedded verbatim.",
+    min_length=1,
+)]
+RegexActionsFileArg = Annotated[Optional[str], Field(
+    description="Path to a UTF-8 JSON file containing an array of associative display actions. Omit inline actions (including in options or updates).",
+    min_length=1,
+)]
+RegexActionsArg = Annotated[Optional[list[dict[str, Any]]], Field(
+    description="Associative display actions. Match each action id to a quoted data-regex-action in the replacement HTML. Types: send, append, or effects. Each effect has type set_state, draft, or fork. For a long list use actions_file.",
+)]
+RegexMatchActionsArg = Annotated[Optional[list[RegexMatchAction]], Field(
+    description="Match behavior stored in metadata.match_actions. Move the first rendered match to top or bottom, or repeat a previous match when the current text has none. Use [] to clear. Separate from HTML button actions.",
+)]
+RegexReturnScriptArg = Annotated[bool, Field(
+    description="Return the full saved script. Set false for large file-backed templates to get a compact summary with the revision.",
+)]
+
+
+def _regex_patch_from_file(fields: dict[str, Any], field: str, path: Optional[str]) -> None:
+    if path is None:
+        return
+    file_field = f"{field}_file"
+    if field in fields:
+        raise ValueError(f"provide either {field} or {file_field}, not both")
+    text = _read_utf8_input(path, file_field)
+    if field == "actions":
+        try:
+            fields[field] = json.loads(text)
+        except json.JSONDecodeError as exc:
+            raise ValueError(f"{file_field} {path!r} must contain a JSON array: {exc}") from exc
+    else:
+        fields[field] = text.strip() if field == "find_regex" else text
+
+
+def _regex_match_metadata(metadata: Any, actions: list[RegexMatchAction]) -> dict[str, Any]:
+    if not isinstance(metadata, dict):
+        raise ValueError("metadata must be an object")
+    if "match_actions" in metadata:
+        raise ValueError("provide match_actions or metadata.match_actions, not both")
+    return {**metadata, "match_actions": actions}
+
+
 @mcp.tool(
     name="regex_list_scripts",
     annotations={
@@ -1063,7 +1135,7 @@ async def preset_diff(
         "openWorldHint": False,
     },
 )
-async def regex_list_scripts(path: PathArg) -> str:
+async def regex_list_scripts(path: RegexDocumentArg) -> str:
     """List regex scripts in a preset or standalone regex export.
 
     The document shape is detected automatically. Presets use
@@ -1092,7 +1164,7 @@ async def regex_list_scripts(path: PathArg) -> str:
     },
 )
 async def regex_get_script(
-    path: PathArg,
+    path: RegexDocumentArg,
     identifier: Annotated[
         str,
         Field(description="Exact script_id (preferred) or exact unique script name", min_length=1),
@@ -1100,14 +1172,18 @@ async def regex_get_script(
 ) -> str:
     """Return one complete regex script from a preset or standalone export."""
     try:
-        document = _load(path)
+        raw = _resolve_path(path).read_bytes()
+        document = json.loads(raw.decode("utf-8"))
         script, index, container = find_regex_script(document, identifier)
         return _ok({
             "file": path,
             "container": container,
             "index": index,
             "script": script,
+            "revision": hashlib.sha256(raw).hexdigest(),
         })
+    except (OSError, KeyError, ValueError) as exc:
+        return _err(str(exc))
     except Exception as exc:
         return _err(type(exc).__name__, traceback.format_exc())
 
@@ -1123,7 +1199,7 @@ async def regex_get_script(
     },
 )
 async def regex_validate(
-    path: PathArg,
+    path: RegexDocumentArg,
     check_patterns: Annotated[
         bool,
         Field(
@@ -1148,14 +1224,15 @@ async def regex_validate(
         document = _load(path)
         result: dict[str, Any] = {"file": path, **validate_regex_document(document)}
 
-        if check_patterns:
+        if check_patterns and result["container"] is not None:
             scripts, _ = regex_scripts(document)
-            compiled = engine_compile_many(
-                [(s.get("find_regex") or "", s.get("flags") or "") for s in scripts]
-            )
+            pairs = {index: pair for index, script in enumerate(scripts)
+                     if (pair := regex_pattern_for_validation(script)) is not None}
+            compiled = engine_compile_many(list(pairs.values()), include_captures=True)
+            compiled_by_index = dict(zip(pairs, compiled)) if compiled is not None else {}
             for index, script in enumerate(scripts):
                 label = script.get("script_id") or script.get("name") or str(index)
-                findings = lint_script(script, use_engine=True, compile_result=compiled[index] if compiled else None)
+                findings = lint_script(script, use_engine=True, compile_result=compiled_by_index.get(index))
                 for finding in findings:
                     message = f"script[{index}] ({label}) {finding['field']}: {finding['message']}"
                     if finding["severity"] == "error":
@@ -1166,6 +1243,8 @@ async def regex_validate(
             result["pattern_lint"] = True
             result["engine"] = engine_kind()
         return _ok(result)
+    except (OSError, ValueError) as exc:
+        return _err(str(exc))
     except Exception as exc:
         return _err(type(exc).__name__, traceback.format_exc())
 
@@ -1182,7 +1261,7 @@ async def regex_validate(
 )
 async def regex_check_pattern(
     pattern: Annotated[
-        str,
+        Optional[str],
         Field(
             description=(
                 "JavaScript regex pattern to check. Provide the pattern body; a /.../flags "
@@ -1190,14 +1269,14 @@ async def regex_check_pattern(
             ),
             min_length=1,
         ),
-    ],
+    ] = None,
     flags: Annotated[str, Field(description="JavaScript regex flags to check with, usually gi")] = "",
     replace_string: Annotated[
         Optional[str],
         Field(
             description=(
-                "Optional replacement string; enables $<name>/\" \"$N\" reference checking "
-                "and, with sample_text, a real render preview"
+                "Short replacement text. Use replace_string_file for multiline HTML or macro templates. "
+                "Supports $<name> and numbered capture references."
             ),
         ),
     ] = None,
@@ -1207,30 +1286,54 @@ async def regex_check_pattern(
     ] = None,
     repair_escapes: Annotated[
         bool,
-        Field(description="Repair doubled backslashes, /.../ literals, and Python (?P< groups, reporting each repair"),
+        Field(description="Repair common escaping mistakes in inline input. File payloads preserve escapes."),
     ] = True,
+    *,
+    find_regex_file: RegexPatternFileArg = None,
+    replace_string_file: RegexReplacementFileArg = None,
+    actions: RegexActionsArg = None,
+    actions_file: RegexActionsFileArg = None,
+    match_actions: RegexMatchActionsArg = None,
+    substitute_macros: RegexMacroMode = "none",
+    previous_text: Annotated[Optional[str], Field(description="Previous message of the same role for the repeat_back preview.")] = None,
+    repeat_position: RegexRepeatPosition = "end",
+    repeat_raw_match: bool = False,
 ) -> str:
-    """Pre-flight check a regex pattern without touching any files.
+    """Check a JavaScript pattern, replacement, and actions without saving.
 
-    Runs the same repair and validation pipeline as ``regex_create_script``:
-    common escaping mistakes are repaired and reported, the pattern is linted
-    structurally and compiled by a real JavaScript engine when available
-    (node, or osascript JXA on macOS), and replacement ``$``-references are
-    verified against the capture groups the pattern defines. When both
-    ``replace_string`` and ``sample_text`` are given, the tool also runs the
-    actual substitution and returns the rendered output plus per-match capture
-    details, so card HTML can be verified before embedding it in a preset.
+    For multiline HTML or macro text, write a .html or .txt file and pass
+    replace_string_file. Pass the pattern inline or use find_regex_file for
+    a bare pattern file. Match flags to the intended script. Use sample_text
+    to preview capture substitution and move or repeat behavior. Preview
+    requires Node or Bun and leaves live macro evaluation and action execution
+    to Lumiverse.
     """
     try:
+        fields = {key: value for key, value in (("find_regex", pattern), ("replace_string", replace_string), ("actions", actions)) if value is not None}
+        if pattern is not None and find_regex_file is not None:
+            return _err("provide either pattern or find_regex_file, not both")
+        _regex_patch_from_file(fields, "find_regex", find_regex_file)
+        _regex_patch_from_file(fields, "replace_string", replace_string_file)
+        _regex_patch_from_file(fields, "actions", actions_file)
+        if "find_regex" not in fields:
+            return _err("pattern or find_regex_file is required")
+
         diagnostics: list[Any] = []
-        pattern, flags, notes = normalize_pattern_input(pattern, flags, repair=repair_escapes)
+        pattern, flags, notes = normalize_pattern_input(fields["find_regex"], flags, repair=repair_escapes and find_regex_file is None)
         diagnostics += notes
-        if isinstance(replace_string, str) and repair_escapes:
-            replace_string, notes = normalize_replacement_input(replace_string)
+        replace_string = fields.get("replace_string")
+        if replace_string is not None:
+            replace_string, notes = normalize_replacement_input(replace_string, repair=repair_escapes and replace_string_file is None)
             diagnostics += notes
 
-        compile_result = engine_compile(pattern, flags)
-        script_view = {"find_regex": pattern, "flags": flags, "replace_string": replace_string or ""}
+        metadata = {"match_actions": match_actions or [], "repeat_position": repeat_position, "repeat_raw_match": repeat_raw_match}
+        script_view = {
+            "name": "Preview", "script_id": "preview", **fields, "find_regex": pattern,
+            "flags": flags, "replace_string": replace_string or "", "substitute_macros": substitute_macros, "metadata": metadata,
+        }
+        errors = validate_regex_script(script_view)["errors"]
+        pair = regex_pattern_for_validation(script_view)
+        compile_result = engine_compile(*pair, include_captures=True) if pair and pattern else None
         findings = lint_script(script_view, use_engine=True, compile_result=compile_result)
         diagnostics += findings
 
@@ -1239,21 +1342,33 @@ async def regex_check_pattern(
             "flags": flags,
             "engine": engine_kind(),
             "diagnostics": diagnostics,
+            "valid": not errors and not any(finding["severity"] == "error" for finding in findings),
         }
+        if errors:
+            result["errors"] = errors
         if compile_result is not None:
             result["compiles"] = compile_result["ok"]
             if not compile_result["ok"]:
                 result["compile_error"] = compile_result.get("message")
 
-        _, names, count = lint_js_pattern(pattern, flags)
-        result["capture_group_count"] = count
-        if names:
-            result["group_names"] = names
+        if pair:
+            if compile_result and "capture_count" in compile_result:
+                names, count = compile_result["group_names"], compile_result["capture_count"]
+            else:
+                _, names, count = lint_js_pattern(*pair)
+            result["capture_group_count"] = count
+            if names:
+                result["group_names"] = names
 
-        if replace_string is not None and sample_text is not None:
-            render = engine_render(pattern, flags, replace_string, sample_text)
-            result["render"] = render if render is not None else "sample rendering requires a node-compatible engine"
+        if result["valid"] and sample_text is not None:
+            if pair and pair[0] != pattern:
+                result["render"] = "Preview requires a resolved find pattern. Pass the expanded pattern to preview it."
+            else:
+                render = engine_render(pattern, flags, replace_string or "", sample_text, mode=substitute_macros, metadata=metadata, previous_text=previous_text)
+                result["render"] = render if render is not None else "Sample rendering requires a Node-compatible runtime."
         return _ok(result)
+    except (OSError, ValueError) as exc:
+        return _err(str(exc))
     except Exception as exc:
         return _err(type(exc).__name__, traceback.format_exc())
 
@@ -1270,7 +1385,7 @@ async def regex_check_pattern(
 )
 @_guard_preset_write
 async def regex_create_script(
-    path: PathArg,
+    path: RegexDocumentArg,
     name: Annotated[str, Field(description="Display name for the regex script", min_length=1)],
     script_id: Annotated[str, Field(description="Unique stable script identifier", min_length=1)],
     find_regex: Annotated[
@@ -1297,38 +1412,22 @@ async def regex_create_script(
             ),
         ),
     ] = None,
-    find_regex_file: Annotated[
-        Optional[str],
-        Field(
-            description=(
-                "Path to a workspace file containing the pattern body (whitespace-trimmed). "
-                "Avoids JSON escaping entirely for long patterns; mutually exclusive with find_regex."
-            ),
-        ),
-    ] = None,
-    replace_string_file: Annotated[
-        Optional[str],
-        Field(
-            description=(
-                "Path to a workspace file containing the replacement HTML, read verbatim. "
-                "Avoids JSON escaping entirely for large payloads; mutually exclusive with replace_string."
-            ),
-        ),
-    ] = None,
+    find_regex_file: RegexPatternFileArg = None,
+    replace_string_file: RegexReplacementFileArg = None,
     container: Annotated[
         Literal["auto", "preset", "standalone"],
         Field(description="Target JSON shape. Use standalone when creating a new file; auto detects an existing file."),
     ] = "auto",
     flags: Annotated[str, Field(description="JavaScript regex flags, usually gi")] = "gi",
     placement: Annotated[
-        Optional[list[str]],
+        Optional[list[RegexPlacement]],
         Field(description="Where the script runs, usually ['ai_output']"),
     ] = None,
     target: Annotated[
-        Optional[list[str]],
+        Optional[list[RegexTarget] | RegexTarget],
         Field(description="Output targets, usually ['display'] or ['prompt']"),
     ] = None,
-    scope: Annotated[str, Field(description="Regex scope, usually global")] = "global",
+    scope: Annotated[RegexScope, Field(description="Use global for portable scripts. Character and chat scopes require options.scope_id.")] = "global",
     disabled: Annotated[bool, Field(description="Whether the script starts disabled")] = False,
     description: Annotated[str, Field(description="Human-readable purpose of the script")] = "",
     sort_order: Annotated[int, Field(description="Execution/display ordering value")] = 100,
@@ -1336,8 +1435,9 @@ async def regex_create_script(
         Optional[dict[str, Any]],
         Field(
             description=(
-                "Additional Lumiverse fields such as actions, scope_id, min_depth, max_depth, "
-                "trim_strings, run_on_edit, substitute_macros, folder, and metadata"
+                "Additional fields: scope_id, min_depth, max_depth, trim_strings, run_on_edit, folder, "
+                "substitute_macros (none, find, raw, escaped, after), and metadata. For repeat_back use "
+                "metadata.repeat_position and metadata.repeat_raw_match."
             ),
         ),
     ] = None,
@@ -1349,9 +1449,8 @@ async def regex_create_script(
         bool,
         Field(
             description=(
-                "Repair common tool-call escaping mistakes — doubled backslashes, /.../flags "
-                "literals, Python (?P<name> groups, literal \\n in replacements — and report "
-                "each repair in the diagnostics"
+                "Repair common escaping mistakes in inline input and report each repair. "
+                "Use false for intentional literal backslashes. File payloads preserve escapes."
             ),
         ),
     ] = True,
@@ -1364,20 +1463,22 @@ async def regex_create_script(
             ),
         ),
     ] = True,
+    *,
+    actions: RegexActionsArg = None,
+    actions_file: RegexActionsFileArg = None,
+    match_actions: RegexMatchActionsArg = None,
+    return_script: RegexReturnScriptArg = True,
 ) -> str:
-    """Create and save a reference-complete Lumiverse regex script.
+    """Add a regex script to a preset or standalone Lumiverse export.
 
-    Existing preset and standalone files are detected with ``container=auto``.
-    To create a new standalone JSON export, provide ``container=standalone``;
-    the export wrapper is initialized automatically. This tool will not create
-    a blank preset and rejects duplicate script IDs.
+    For multiline HTML, text, or macro templates, write a UTF-8 .html or .txt
+    file, pass replace_string_file, and omit replace_string. Set return_script
+    to false to keep large HTML out of the response. Pass actions or actions_file
+    for HTML buttons. Set options.substitute_macros when Lumiverse should
+    expand macros at runtime. Use container=standalone to create a new export.
 
-    Payloads can be passed inline or read from files (``find_regex_file`` /
-    ``replace_string_file``), which sidesteps JSON escaping for long patterns
-    and large HTML replacements. Before saving, the pattern is compiled by a
-    real JavaScript engine when one is available (node, or osascript JXA on
-    macOS) and $-references are verified against the pattern's capture groups.
-    Every repair or warning is listed in the returned diagnostics.
+    Patterns and capture references are validated before saving. Each repair
+    or warning is returned in diagnostics.
     """
     try:
         resolved = _resolve_path(path)
@@ -1390,25 +1491,28 @@ async def regex_create_script(
 
         diagnostics: list[Any] = []
 
-        pattern = find_regex
-        if find_regex_file is not None:
-            if find_regex is not None:
-                return _err("provide either find_regex or find_regex_file, not both")
-            pattern = _resolve_path(find_regex_file).read_text(encoding="utf-8").strip()
+        fields = {key: value for key, value in (("find_regex", find_regex), ("replace_string", replace_string)) if value is not None}
+        _regex_patch_from_file(fields, "find_regex", find_regex_file)
+        _regex_patch_from_file(fields, "replace_string", replace_string_file)
+        pattern = fields.get("find_regex")
         if pattern is None:
             return _err("find_regex or find_regex_file is required")
-
-        replacement = replace_string
-        if replace_string_file is not None:
-            if replace_string is not None:
-                return _err("provide either replace_string or replace_string_file, not both")
-            replacement = _resolve_path(replace_string_file).read_text(encoding="utf-8")
+        replacement = fields.get("replace_string")
         if replacement is None:
             return _err("replace_string or replace_string_file is required (an empty string is allowed)")
 
-        pattern, flags, notes = normalize_pattern_input(pattern, flags, repair=repair_escapes)
+        options = dict(options or {})
+        if actions is not None:
+            if "actions" in options:
+                return _err("provide either actions or options.actions, not both")
+            options["actions"] = actions
+        _regex_patch_from_file(options, "actions", actions_file)
+        if match_actions is not None:
+            options["metadata"] = _regex_match_metadata(options.get("metadata", {}), match_actions)
+
+        pattern, flags, notes = normalize_pattern_input(pattern, flags, repair=repair_escapes and find_regex_file is None)
         diagnostics += notes
-        replacement, notes = normalize_replacement_input(replacement, repair=repair_escapes)
+        replacement, notes = normalize_replacement_input(replacement, repair=repair_escapes and replace_string_file is None)
         diagnostics += notes
 
         script = new_regex_script(
@@ -1447,10 +1551,12 @@ async def regex_create_script(
             "container": detected,
             "script_id": script_id,
             "inserted_index": inserted_index,
-            "script": script,
+            **({"script": script} if return_script else {"summary": script_summary(script, inserted_index)}),
             "diagnostics": diagnostics,
             "saved": True,
         })
+    except (OSError, ValueError) as exc:
+        return _err(str(exc))
     except Exception as exc:
         return _err(type(exc).__name__, traceback.format_exc())
 
@@ -1467,50 +1573,32 @@ async def regex_create_script(
 )
 @_guard_preset_write
 async def regex_update_script(
-    path: PathArg,
+    path: RegexDocumentArg,
     identifier: Annotated[
         str,
         Field(description="Exact script_id (preferred) or exact unique script name", min_length=1),
     ],
     updates: Annotated[
-        dict[str, Any],
+        Optional[dict[str, Any]],
         Field(
             description=(
-                "Fields to set. Supports find_regex, replace_string, actions, flags, placement, "
-                "target, depth settings, metadata, and other Lumiverse regex fields. find_regex "
-                "and replace_string get the same escape repair and validation as regex_create_script."
+                "Fields to set, such as flags, placement, target, substitute_macros, actions, or metadata. "
+                "Omit for file-only edits. Metadata replaces the object. The separate match_actions input patches just that setting."
             ),
         ),
-    ],
+    ] = None,
     remove_fields: Annotated[
         Optional[list[str]],
         Field(description="Optional non-required fields to remove entirely"),
     ] = None,
-    find_regex_file: Annotated[
-        Optional[str],
-        Field(
-            description=(
-                "Path to a workspace file containing the new pattern body (whitespace-trimmed); "
-                "mutually exclusive with updates.find_regex"
-            ),
-        ),
-    ] = None,
-    replace_string_file: Annotated[
-        Optional[str],
-        Field(
-            description=(
-                "Path to a workspace file containing the new replacement HTML, read verbatim; "
-                "mutually exclusive with updates.replace_string"
-            ),
-        ),
-    ] = None,
+    find_regex_file: RegexPatternFileArg = None,
+    replace_string_file: RegexReplacementFileArg = None,
     repair_escapes: Annotated[
         bool,
         Field(
             description=(
-                "Repair common tool-call escaping mistakes in updates.find_regex / "
-                "updates.replace_string — doubled backslashes, /.../flags literals, Python "
-                "(?P<name> groups, literal \\n sequences — and report each repair"
+                "Repair common escaping mistakes in inline updates and report each repair. "
+                "Use false for intentional literal backslashes. File payloads preserve escapes."
             ),
         ),
     ] = True,
@@ -1523,46 +1611,53 @@ async def regex_update_script(
             ),
         ),
     ] = True,
+    *,
+    actions_file: RegexActionsFileArg = None,
+    match_actions: RegexMatchActionsArg = None,
+    return_script: RegexReturnScriptArg = True,
 ) -> str:
-    """Atomically patch one regex script and save its containing JSON file.
+    """Patch one regex script in a preset or standalone export.
 
-    Required fields cannot be removed, and changing ``script_id`` to a
-    duplicate is rejected. Fields not mentioned are preserved.
-
-    Large payloads can be provided through ``find_regex_file`` /
-    ``replace_string_file`` instead of the ``updates`` object. The merged
-    script is validated with a real JavaScript engine (when available) and
-    $-references are checked against the pattern's groups before anything is
-    written; on failure the file is not modified.
+    For multiline HTML or macro templates, write a .html or .txt file and call
+    with path, identifier, and replace_string_file. Omit updates for a file-only
+    edit. Use actions_file to replace the associative action list from JSON.
+    Set return_script to false for a compact result. The merged script is
+    validated before saving.
     """
     try:
         document = _load(path)
-        updates = dict(updates)
+        updates = dict(updates or {})
         diagnostics: list[Any] = []
 
         current, _, _ = find_regex_script(document, identifier)
-        if find_regex_file is not None:
-            if "find_regex" in updates:
-                return _err("provide either updates.find_regex or find_regex_file, not both")
-            updates["find_regex"] = _resolve_path(find_regex_file).read_text(encoding="utf-8").strip()
-        if replace_string_file is not None:
-            if "replace_string" in updates:
-                return _err("provide either updates.replace_string or replace_string_file, not both")
-            updates["replace_string"] = _resolve_path(replace_string_file).read_text(encoding="utf-8")
+        _regex_patch_from_file(updates, "find_regex", find_regex_file)
+        _regex_patch_from_file(updates, "replace_string", replace_string_file)
+        if actions_file is not None and "actions" in (remove_fields or []):
+            return _err("provide either actions_file or remove_fields containing actions, not both")
+        _regex_patch_from_file(updates, "actions", actions_file)
+        if match_actions is not None:
+            if "metadata" in (remove_fields or []):
+                return _err("provide either match_actions or remove_fields containing metadata, not both")
+            if "metadata" in updates:
+                metadata = updates["metadata"]
+            else:
+                metadata = current.get("metadata", {})
+                if isinstance(metadata, dict):
+                    metadata = {key: value for key, value in metadata.items() if key != "match_actions"}
+            updates["metadata"] = _regex_match_metadata(metadata, match_actions)
+        if not updates and not remove_fields:
+            return _err("provide updates, remove_fields, a payload file, or match_actions")
 
-        if repair_escapes:
-            if isinstance(updates.get("find_regex"), str):
-                current_flags = current.get("flags")
-                flags = updates.get("flags", current_flags if isinstance(current_flags, str) else "")
-                if not isinstance(flags, str):
-                    flags = ""
-                updates["find_regex"], flags, notes = normalize_pattern_input(updates["find_regex"], flags)
-                if flags != current_flags or "flags" in updates:
-                    updates["flags"] = flags
+        if repair_escapes and find_regex_file is None and isinstance(updates.get("find_regex"), str):
+            flags = updates.get("flags", current.get("flags", ""))
+            if isinstance(flags, str):
+                updates["find_regex"], normalized_flags, notes = normalize_pattern_input(updates["find_regex"], flags)
+                if normalized_flags != flags:
+                    updates["flags"] = normalized_flags
                 diagnostics += notes
-            if isinstance(updates.get("replace_string"), str):
-                updates["replace_string"], notes = normalize_replacement_input(updates["replace_string"])
-                diagnostics += notes
+        if repair_escapes and replace_string_file is None and isinstance(updates.get("replace_string"), str):
+            updates["replace_string"], notes = normalize_replacement_input(updates["replace_string"])
+            diagnostics += notes
 
         script, index, container = update_regex_script(
             document,
@@ -1585,10 +1680,12 @@ async def regex_update_script(
             "file": path,
             "container": container,
             "index": index,
-            "script": script,
+            **({"script": script} if return_script else {"summary": script_summary(script, index)}),
             "diagnostics": diagnostics,
             "saved": True,
         })
+    except (OSError, KeyError, ValueError) as exc:
+        return _err(str(exc))
     except Exception as exc:
         return _err(type(exc).__name__, traceback.format_exc())
 
@@ -1605,7 +1702,7 @@ async def regex_update_script(
 )
 @_guard_preset_write
 async def regex_delete_script(
-    path: PathArg,
+    path: RegexDocumentArg,
     identifier: Annotated[
         str,
         Field(description="Exact script_id (preferred) or exact unique script name", min_length=1),
@@ -3039,6 +3136,166 @@ async def preset_macro_reference(
 # Character card tools
 # ---------------------------------------------------------------------------
 
+CharacterCardPath = Annotated[str, Field(
+    description="Path to a character card JSON file, relative to the MCP workspace or absolute.", min_length=1,
+)]
+CharacterFieldFiles = Annotated[Optional[dict[str, str]], Field(
+    description=("Map data-field names to workspace UTF-8 files. For example, description to description.txt "
+                 "and first_mes to greeting.md. Text files are embedded verbatim. .json files supply a "
+                 "structured value such as alternate_greetings, character_book, or extensions.alternate_fields."),
+)]
+
+
+def _card_json_input(path: str, field: str) -> Any:
+    text = _read_utf8_input(path, field)
+    try:
+        return json.loads(text.removeprefix("\ufeff"))
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"Invalid JSON for {field} in {path!r}: {exc}") from exc
+
+
+def _card_fields_from_files(fields: dict[str, Any], field_files: Optional[dict[str, str]]) -> dict[str, Any]:
+    updates = dict(fields)
+    for field, file in (field_files or {}).items():
+        if field in updates:
+            raise ValueError(f"Choose one input source for '{field}': inline or file")
+        if Path(file).suffix.lower() == ".json":
+            updates[field] = _card_json_input(file, field)
+        else:
+            updates[field] = _read_utf8_input(file, field)
+    return updates
+
+
+def _apply_card_fields(card: dict, updates: dict[str, Any]) -> None:
+    for field, value in updates.items():
+        if field == "data" or field.startswith("data."):
+            raise ValueError(f"Invalid '{field}' path. Use a data-relative path such as 'description'.")
+        _char.set_field(card, field, value)
+
+
+def _load_card_snapshot(path: str) -> tuple[Any, str]:
+    raw = _resolve_path(path).read_bytes()
+    card = json.loads(raw.decode("utf-8-sig"))
+    return card, hashlib.sha256(raw).hexdigest()
+
+
+def _card_regex_bundle(path: str) -> tuple[list[dict[str, Any]], list[str]]:
+    payload = _card_json_input(path, "regex_scripts_file")
+    document = {**new_regex_export(), "scripts": payload} if isinstance(payload, list) else payload
+    result = validate_regex_document(document, container="standalone")
+    errors = result["errors"]
+    warnings = result["warnings"]
+    if errors:
+        raise ValueError("Invalid regex_scripts_file. " + " ".join(errors))
+    scripts, _ = regex_scripts(document, container="standalone")
+    for script in scripts:
+        for finding in lint_script(script, use_engine=True):
+            message = f"Regex {script['script_id']} {finding['field']}: {finding['message']}"
+            if finding["severity"] == "error":
+                errors.append(message)
+            elif finding["severity"] == "warning":
+                warnings.append(message)
+    if errors:
+        raise ValueError("Invalid regex_scripts_file. " + " ".join(errors))
+    return scripts, warnings
+
+
+@mcp.tool(
+    name="character_card_create",
+    annotations={
+        "title": "Create a Lumiverse character card JSON file",
+        "readOnlyHint": False,
+        "destructiveHint": False,
+        "idempotentHint": False,
+        "openWorldHint": False,
+    },
+)
+@_guard_preset_write
+async def character_card_create(
+    path: CharacterCardPath,
+    name: Annotated[str, Field(description="New character name", min_length=1)],
+    fields: Annotated[Optional[dict[str, Any]], Field(description=(
+        "Short inline fields such as creator, tags, or extensions.alternate_character_name. "
+        "Use description, personality, scenario, first_mes, mes_example, system_prompt, and "
+        "post_history_instructions for prompt text. Prefer field_files for long fields."
+    ))] = None,
+    field_files: CharacterFieldFiles = None,
+    *,
+    greeting_titles: Annotated[Optional[dict[int, str]], Field(description=(
+        "Optional Lumiverse greeting titles by index. 0 labels first_mes, 1 labels the first alternate."
+    ))] = None,
+    regex_scripts_file: Annotated[Optional[str], Field(description=(
+        "Optional path to a standalone Lumiverse regex export or JSON script array. "
+        "Lumiverse binds these scripts to the character on import."
+    ), min_length=1)] = None,
+) -> str:
+    """Create an import-ready v3 character card at a new JSON path.
+
+    Write long descriptions, greetings, or example dialogue to UTF-8 files
+    and send only their paths in field_files. For example, map first_mes to
+    greeting.md and alternate_greetings to alternates.json. Use fields for
+    short values. Use regex_scripts_file to attach existing Lumiverse regexes.
+    The tool returns a compact summary and rejects an existing output path.
+    """
+    try:
+        resolved = _resolve_path(path)
+        if resolved.exists():
+            return _err("Character card output already exists. Use character_card_set_fields to edit it.", {"file": path})
+        card = _char.new_card(name)
+        if "name" in (fields or {}) or "name" in (field_files or {}):
+            return _err("Provide the character name through the name argument.")
+        updates = _card_fields_from_files(fields or {}, field_files)
+        _apply_card_fields(card, updates)
+        if greeting_titles:
+            _char.add_greeting_titles(card, greeting_titles)
+
+        warnings = []
+        if regex_scripts_file is not None:
+            bundle_field = "extensions.lumiverse_modules.regex_scripts"
+            try:
+                _char.get_field(card, bundle_field)
+            except KeyError:
+                scripts, warnings = _card_regex_bundle(regex_scripts_file)
+                _char.set_field(card, bundle_field, scripts)
+            else:
+                return _err(f"Provide regex_scripts_file or '{bundle_field}', not both.")
+
+        result = _char.validate_card(card)
+        if not result["ok"]:
+            return _err("Character card failed validation", result)
+        _save_card(card, path)
+        return _ok({
+            "file": path, "format": result["format"], "summary": _char.get_summary(card, include_values=False),
+            "warnings": result["warnings"] + warnings, "saved": True,
+        })
+    except (OSError, ValueError) as exc:
+        return _err(str(exc))
+
+
+def _patch_character_card(path: str, updates: dict[str, Any]) -> dict[str, Any]:
+    if not updates:
+        raise ValueError("Provide updates or field_files for at least one field")
+    card = _char.load_card(str(_resolve_path(path)))
+    data = _char.card_data(card)
+    old_greetings = data.get("alternate_greetings")
+    _apply_card_fields(card, updates)
+    result = _char.validate_card(card)
+    if not result["ok"]:
+        return result
+
+    if "alternate_greetings" in updates and old_greetings != data["alternate_greetings"]:
+        extensions = data.get("extensions", {})
+        linked = {"greeting_tools", "greeting_backgrounds", "avatar_bindings"}.intersection(extensions)
+        if linked:
+            result["warnings"].append(
+                "Replacing the alternate greeting list keeps index-based metadata as supplied. "
+                f"Verify greeting titles, backgrounds, and bindings in: {', '.join(sorted(linked))}. "
+                "Use alternate_greetings.0 and similar paths for in-place text edits."
+            )
+    _save_card(card, path)
+    return result
+
+
 @mcp.tool(
     name="character_card_read",
     annotations={
@@ -3050,33 +3307,33 @@ async def preset_macro_reference(
     },
 )
 async def character_card_read(
-    path: PathArg,
+    path: CharacterCardPath,
     fields: Annotated[
         Optional[list[str]],
         Field(description="Specific data fields to return (e.g. ['name','description']). If omitted, returns the whole data object."),
     ] = None,
 ) -> str:
-    """Read a chara_card_v3 file.
+    """Read character card data and its revision from a flat, v2, or v3 JSON file.
 
     Returns the contents of the ``data`` section.  If ``fields`` is provided,
     only those keys are returned, which keeps the response small for large
     cards.
     """
     try:
-        resolved = _resolve_path(path)
-        card = _char.load_card(str(resolved))
-        data = card.get("data", {})
-        if fields:
+        card, revision = _load_card_snapshot(path)
+        data = _char.card_data(card)
+        response = {"file": path, "format": _char.card_format(card), "revision": revision}
+        if fields is not None:
             out = {}
             for f in fields:
                 try:
                     out[f] = _char.get_field(card, f)
                 except (KeyError, ValueError):
                     out[f] = None
-            return _ok({"file": path, "fields": out})
-        return _ok({"file": path, "data": data})
-    except Exception as exc:
-        return _err(type(exc).__name__, traceback.format_exc())
+            return _ok({**response, "fields": out})
+        return _ok({**response, "data": data})
+    except (OSError, ValueError) as exc:
+        return _err(str(exc))
 
 
 @mcp.tool(
@@ -3090,17 +3347,16 @@ async def character_card_read(
     },
 )
 async def character_card_get_field(
-    path: PathArg,
-    field: Annotated[str, Field(description="Field name, supports dot notation (e.g. 'extensions.talkativeness')", min_length=1)],
+    path: CharacterCardPath,
+    field: Annotated[str, Field(description="Data-relative field path, such as extensions.alternate_character_name or alternate_greetings.0", min_length=1)],
 ) -> str:
     """Retrieve a single field from a character card's data section."""
     try:
-        resolved = _resolve_path(path)
-        card = _char.load_card(str(resolved))
+        card, revision = _load_card_snapshot(path)
         value = _char.get_field(card, field)
-        return _ok({"file": path, "field": field, "value": value})
-    except Exception as exc:
-        return _err(type(exc).__name__, traceback.format_exc())
+        return _ok({"file": path, "field": field, "value": value, "revision": revision})
+    except (KeyError, OSError, ValueError) as exc:
+        return _err(str(exc))
 
 
 @mcp.tool(
@@ -3115,23 +3371,22 @@ async def character_card_get_field(
 )
 @_guard_preset_write
 async def character_card_set_field(
-    path: PathArg,
-    field: Annotated[str, Field(description="Field name, supports dot notation (e.g. 'extensions.talkativeness')", min_length=1)],
-    value: Annotated[Any, Field(description="New value for the field. Strings, numbers, lists, and objects are all accepted.")],
+    path: CharacterCardPath,
+    field: Annotated[str, Field(description="Data-relative field path, such as extensions.alternate_character_name or alternate_greetings.0", min_length=1)],
+    value: Annotated[Any, Field(description="New inline value with the field's expected type. For long content use character_card_set_fields with field_files.")],
 ) -> str:
     """Set a single field in a character card and save the file.
 
-    Supports dot notation for nested fields (e.g. ``extensions.world``).
-    Missing intermediate dicts are created automatically.
+    Supports nested fields and existing zero-based array indices. Use
+    character_card_set_fields with field_files for long text or a JSON value.
     """
     try:
-        resolved = _resolve_path(path)
-        card = _char.load_card(str(resolved))
-        _char.set_field(card, field, value)
-        _save_card(card, path)
-        return _ok({"file": path, "field": field, "saved": True})
-    except Exception as exc:
-        return _err(type(exc).__name__, traceback.format_exc())
+        result = _patch_character_card(path, {field: value})
+        if not result["ok"]:
+            return _err("Character card failed validation", result)
+        return _ok({"file": path, "field": field, "warnings": result["warnings"], "saved": True})
+    except (OSError, KeyError, ValueError) as exc:
+        return _err(str(exc))
 
 
 @mcp.tool(
@@ -3145,20 +3400,20 @@ async def character_card_set_field(
     },
 )
 async def character_card_get_summary(
-    path: PathArg,
+    path: CharacterCardPath,
+    include_values: Annotated[bool, Field(description="Set false for counts and extension keys on large cards.")] = True,
 ) -> str:
-    """Return all core v3 fields (name, description, personality, scenario,
-    first_mes, mes_example, etc.) with character counts.
+    """Inspect common character fields, their sizes, and the file revision.
 
-    This is the best tool to call first when exploring a character card,
-    because it gives a compact overview without dumping the full JSON."""
+    Set include_values=false to read counts and extension keys. Use the
+    revision as expected_revision if a following edit depends on this read.
+    """
     try:
-        resolved = _resolve_path(path)
-        card = _char.load_card(str(resolved))
-        summary = _char.get_summary(card)
-        return _ok({"file": path, "summary": summary})
-    except Exception as exc:
-        return _err(type(exc).__name__, traceback.format_exc())
+        card, revision = _load_card_snapshot(path)
+        summary = _char.get_summary(card, include_values=include_values)
+        return _ok({"file": path, "format": _char.card_format(card), "summary": summary, "revision": revision})
+    except (OSError, ValueError) as exc:
+        return _err(str(exc))
 
 
 @mcp.tool(
@@ -3173,29 +3428,27 @@ async def character_card_get_summary(
 )
 @_guard_preset_write
 async def character_card_set_fields(
-    path: PathArg,
+    path: CharacterCardPath,
     updates: Annotated[
-        dict[str, Any],
-        Field(description="Mapping of field names to new values. Field names support dot notation."),
-    ],
+        Optional[dict[str, Any]],
+        Field(description="Short data-relative fields to set. Omit for file-only edits."),
+    ] = None,
+    field_files: CharacterFieldFiles = None,
 ) -> str:
-    """Update multiple fields in a character card at once and save the file.
+    """Validate and save several character card fields in one edit.
 
-    Example updates:
-        {
-          "description": "New description text...",
-          "extensions.alternate_character_name": "Kate"
-        }
+    For long prose, greetings, or structured data, write the content to
+    files and provide field_files. Use an existing zero-based index such as
+    alternate_greetings.0 to edit a greeting in place.
     """
     try:
-        resolved = _resolve_path(path)
-        card = _char.load_card(str(resolved))
-        for field, value in updates.items():
-            _char.set_field(card, field, value)
-        _save_card(card, path)
-        return _ok({"file": path, "updated_fields": list(updates.keys()), "saved": True})
-    except Exception as exc:
-        return _err(type(exc).__name__, traceback.format_exc())
+        merged = _card_fields_from_files(updates or {}, field_files)
+        result = _patch_character_card(path, merged)
+        if not result["ok"]:
+            return _err("Character card failed validation", result)
+        return _ok({"file": path, "updated_fields": list(merged), "warnings": result["warnings"], "saved": True})
+    except (OSError, KeyError, ValueError) as exc:
+        return _err(str(exc))
 
 
 @mcp.tool(
@@ -3209,16 +3462,16 @@ async def character_card_set_fields(
     },
 )
 async def character_card_validate(
-    path: PathArg,
+    path: CharacterCardPath,
 ) -> str:
-    """Check whether a JSON file conforms to basic chara_card_v3 expectations."""
+    """Check card shape, name, field types, embedded lore, and alternate fields."""
     try:
         resolved = _resolve_path(path)
         card = _char.load_card(str(resolved))
         result = _char.validate_card(card)
         return _ok({"file": path, **result})
-    except Exception as exc:
-        return _err(type(exc).__name__, traceback.format_exc())
+    except (OSError, ValueError) as exc:
+        return _err(str(exc))
 
 
 @mcp.tool(
@@ -3232,7 +3485,7 @@ async def character_card_validate(
     },
 )
 async def character_card_field_stats(
-    path: PathArg,
+    path: CharacterCardPath,
     field: Annotated[str, Field(description="Field name, supports dot notation", min_length=1)],
 ) -> str:
     """Return character count and rough token estimate for a single field."""
@@ -3241,8 +3494,8 @@ async def character_card_field_stats(
         card = _char.load_card(str(resolved))
         stats = _char.field_stats(card, field)
         return _ok({"file": path, **stats})
-    except Exception as exc:
-        return _err(type(exc).__name__, traceback.format_exc())
+    except (OSError, KeyError, ValueError) as exc:
+        return _err(str(exc))
 
 
 # ---------------------------------------------------------------------------

@@ -1,8 +1,8 @@
 {
-  "source": "Lumiverse",
+  "source": "Lumiverse staging @ ad9050771b9b",
   "source_mode": "runtime_registry",
-  "generated_at": "2026-07-17T04:36:26.898528+00:00",
-  "total_macros": 235,
+  "generated_at": "2026-12-14T06:36:45.333470+00:00",
+  "total_macros": 271,
   "categories": [
     "Character",
     "Chat",
@@ -10,11 +10,13 @@
     "Core",
     "Formatting",
     "Iteration",
+    "JSON",
     "Lists",
     "Logic",
     "Loom",
     "Lumia",
     "Math",
+    "MCP",
     "Memory",
     "Multiplayer",
     "Names",
@@ -24,7 +26,8 @@
     "State",
     "String",
     "Time",
-    "Variables"
+    "Variables",
+    "Web Search"
   ],
   "macros": [
     {
@@ -314,11 +317,28 @@
         "{{possessivePronoun}}",
         "{{personaPossessivePronoun}}"
       ],
-      "purpose": "Persona possessive pronoun",
-      "description": "Persona possessive pronoun",
+      "purpose": "Persona possessive determiner",
+      "description": "Persona possessive determiner",
       "args": "",
       "returns": "string",
       "usage": "{{poss}}"
+    },
+    {
+      "category": "Character",
+      "subcategory": "",
+      "source_category": "Character",
+      "name": "poss_p",
+      "syntax": "{{poss_p}}",
+      "macro": "{{poss_p}}",
+      "aliases": [
+        "{{possessivePronounStandalone}}",
+        "{{personaPossessivePronounStandalone}}"
+      ],
+      "purpose": "Persona standalone possessive pronoun",
+      "description": "Persona standalone possessive pronoun",
+      "args": "",
+      "returns": "string",
+      "usage": "{{poss_p}}"
     },
     {
       "category": "Character",
@@ -336,6 +356,23 @@
       "args": "",
       "returns": "string",
       "usage": "{{randomTag}}"
+    },
+    {
+      "category": "Character",
+      "subcategory": "",
+      "source_category": "Character",
+      "name": "ref",
+      "syntax": "{{ref}}",
+      "macro": "{{ref}}",
+      "aliases": [
+        "{{reflexivePronoun}}",
+        "{{personaReflexivePronoun}}"
+      ],
+      "purpose": "Persona reflexive pronoun",
+      "description": "Persona reflexive pronoun",
+      "args": "",
+      "returns": "string",
+      "usage": "{{ref}}"
     },
     {
       "category": "Character",
@@ -545,6 +582,34 @@
       "args": "",
       "returns": "string",
       "usage": "{{lastMessageName}}"
+    },
+    {
+      "category": "Chat",
+      "subcategory": "",
+      "source_category": "Chat",
+      "name": "lastPreset",
+      "syntax": "{{lastPreset}}",
+      "macro": "{{lastPreset}}",
+      "aliases": [],
+      "purpose": "Most recent available preset name from the selected assistant swipes. Empty without recorded history.",
+      "description": "Most recent available preset name from the selected assistant swipes. Empty without recorded history.",
+      "args": "",
+      "returns": "string",
+      "usage": "{{lastPreset}}"
+    },
+    {
+      "category": "Chat",
+      "subcategory": "",
+      "source_category": "Chat",
+      "name": "lastPresets",
+      "syntax": "{{lastPresets::[count]::[separator]}}",
+      "macro": "{{lastPresets::[count]::[separator]}}",
+      "aliases": [],
+      "purpose": "Recent preset names from selected assistant swipes, newest first, with repeats. Searches up to 100 attributed responses.",
+      "description": "Recent preset names from selected assistant swipes, newest first, with repeats. Searches up to 100 attributed responses.",
+      "args": "[count] — Whole number from 0 to 100; [separator] — Join separator; defaults to a newline",
+      "returns": "string",
+      "usage": "{{lastPresets::[count]::[separator]}}"
     },
     {
       "category": "Chat",
@@ -780,6 +845,20 @@
       "category": "Core",
       "subcategory": "",
       "source_category": "Core",
+      "name": "escape",
+      "syntax": "{{escape}}",
+      "macro": "{{escape}}",
+      "aliases": [],
+      "purpose": "Emit the enclosed text literally — macros inside it do not run.",
+      "description": "Emit the enclosed text literally — macros inside it do not run. Usage: {{#escape}}...{{/escape}}",
+      "args": "",
+      "returns": "string",
+      "usage": "{{escape}}"
+    },
+    {
+      "category": "Core",
+      "subcategory": "",
+      "source_category": "Core",
       "name": "if",
       "syntax": "{{if::condition}}...{{else}}...{{/if}}",
       "macro": "{{if::condition}}...{{else}}...{{/if}}",
@@ -853,6 +932,22 @@
       "category": "Core",
       "subcategory": "",
       "source_category": "Core",
+      "name": "persona_outlet",
+      "syntax": "{{persona_outlet::name}}",
+      "macro": "{{persona_outlet::name}}",
+      "aliases": [
+        "{{personaOutlet::name}}"
+      ],
+      "purpose": "Resolve an enabled persona add-on outlet by name",
+      "description": "Resolve an enabled persona add-on outlet by name",
+      "args": "name — Outlet name configured on a persona add-on",
+      "returns": "string",
+      "usage": "{{persona_outlet::name}}"
+    },
+    {
+      "category": "Core",
+      "subcategory": "",
+      "source_category": "Core",
       "name": "reverse",
       "syntax": "{{reverse::text}}",
       "macro": "{{reverse::text}}",
@@ -912,7 +1007,9 @@
       "name": "wi_marker",
       "syntax": "{{wi_marker}}",
       "macro": "{{wi_marker}}",
-      "aliases": [],
+      "aliases": [
+        "{{wiMarker}}"
+      ],
       "purpose": "Resolve all activated world-info entries set to 'At Marker' position, joined by double newlines",
       "description": "Resolve all activated world-info entries set to 'At Marker' position, joined by double newlines",
       "args": "",
@@ -1109,6 +1206,150 @@
       "args": "",
       "returns": "boolean",
       "usage": "{{some::list::var::[delimiter]}}...{{/some}}"
+    },
+    {
+      "category": "JSON",
+      "subcategory": "",
+      "source_category": "JSON",
+      "name": "jsonBlock",
+      "syntax": "{{jsonBlock::text::[index]}}",
+      "macro": "{{jsonBlock::text::[index]}}",
+      "aliases": [
+        "{{json_block::text::[index]}}"
+      ],
+      "purpose": "The JSON inside a <json>…</json> block in the text, as compact JSON. Blocks that are not valid JSON are skipped. Picks the first valid block, or the one at an index (negative counts from the end); empty when there is none.",
+      "description": "The JSON inside a <json>…</json> block in the text, as compact JSON. Blocks that are not valid JSON are skipped. Picks the first valid block, or the one at an index (negative counts from the end); empty when there is none. Usage: {{jsonBlock::{{lastCharMessage}}::-1}}",
+      "args": "text — Text containing <json>…</json> blocks, e.g. {{lastCharMessage}}; [index] — 0-based index among valid blocks; negative counts from the end",
+      "returns": "string",
+      "usage": "{{jsonBlock::text::[index]}}"
+    },
+    {
+      "category": "JSON",
+      "subcategory": "",
+      "source_category": "JSON",
+      "name": "jsonDelete",
+      "syntax": "{{jsonDelete::json::path}}",
+      "macro": "{{jsonDelete::json::path}}",
+      "aliases": [
+        "{{json_delete::json::path}}"
+      ],
+      "purpose": "Return the JSON with the value at a path removed (array items are spliced out). A missing path leaves it unchanged.",
+      "description": "Return the JSON with the value at a path removed (array items are spliced out). A missing path leaves it unchanged.",
+      "args": "json — JSON text, e.g. {{getchatvar::state}}; path — Path such as party[0].name, items[-1] or [\"key.with.dots\"]",
+      "returns": "string",
+      "usage": "{{jsonDelete::json::path}}"
+    },
+    {
+      "category": "JSON",
+      "subcategory": "",
+      "source_category": "JSON",
+      "name": "jsonEscape",
+      "syntax": "{{jsonEscape::text}}",
+      "macro": "{{jsonEscape::text}}",
+      "aliases": [
+        "{{json_escape::text}}"
+      ],
+      "purpose": "Escape text for use inside a JSON string: quotes, backslashes, control characters, braces and <. Scoped: {{jsonEscape}}text{{/jsonEscape}}.",
+      "description": "Escape text for use inside a JSON string: quotes, backslashes, control characters, braces and <. Scoped: {{jsonEscape}}text{{/jsonEscape}}. Usage: {\"note\":\"{{jsonEscape::{{lastMessage}}}}\"}",
+      "args": "text — Text to escape (or use the scoped body)",
+      "returns": "string",
+      "usage": "{{jsonEscape::text}}"
+    },
+    {
+      "category": "JSON",
+      "subcategory": "",
+      "source_category": "JSON",
+      "name": "jsonGet",
+      "syntax": "{{jsonGet::json::[path]}}",
+      "macro": "{{jsonGet::json::[path]}}",
+      "aliases": [
+        "{{json_get::json::[path]}}"
+      ],
+      "purpose": "Read a value from JSON by path. Text comes back as written, numbers and booleans as-is, objects and arrays as compact JSON; null, a missing path, or invalid JSON give an empty result.",
+      "description": "Read a value from JSON by path. Text comes back as written, numbers and booleans as-is, objects and arrays as compact JSON; null, a missing path, or invalid JSON give an empty result. Usage: {{jsonGet::{{getchatvar::state}}::party[0].name}}",
+      "args": "json — JSON text, e.g. {{getchatvar::state}}; [path] — Path such as party[0].name, items[-1] or [\"key.with.dots\"]; omit for the whole value",
+      "returns": "string",
+      "usage": "{{jsonGet::json::[path]}}"
+    },
+    {
+      "category": "JSON",
+      "subcategory": "",
+      "source_category": "JSON",
+      "name": "jsonHas",
+      "syntax": "{{jsonHas::json::path}}",
+      "macro": "{{jsonHas::json::path}}",
+      "aliases": [
+        "{{json_has::json::path}}"
+      ],
+      "purpose": "Check whether a path exists in JSON, even when it holds null, false, 0 or an empty string (returns 'true' or 'false').",
+      "description": "Check whether a path exists in JSON, even when it holds null, false, 0 or an empty string (returns 'true' or 'false').",
+      "args": "json — JSON text, e.g. {{getchatvar::state}}; path — Path such as party[0].name, items[-1] or [\"key.with.dots\"]",
+      "returns": "boolean",
+      "usage": "{{jsonHas::json::path}}"
+    },
+    {
+      "category": "JSON",
+      "subcategory": "",
+      "source_category": "JSON",
+      "name": "jsonKeys",
+      "syntax": "{{jsonKeys::json::[path]}}",
+      "macro": "{{jsonKeys::json::[path]}}",
+      "aliases": [
+        "{{json_keys::json::[path]}}"
+      ],
+      "purpose": "Comma-separated keys of the object, or indexes of the array, at a path in JSON. Empty for anything else; capped at 1000.",
+      "description": "Comma-separated keys of the object, or indexes of the array, at a path in JSON. Empty for anything else; capped at 1000.",
+      "args": "json — JSON text, e.g. {{getchatvar::state}}; [path] — Path such as party[0].name, items[-1] or [\"key.with.dots\"]; omit for the whole value",
+      "returns": "string",
+      "usage": "{{jsonKeys::json::[path]}}"
+    },
+    {
+      "category": "JSON",
+      "subcategory": "",
+      "source_category": "JSON",
+      "name": "jsonLength",
+      "syntax": "{{jsonLength::json::[path]}}",
+      "macro": "{{jsonLength::json::[path]}}",
+      "aliases": [
+        "{{json_length::json::[path]}}"
+      ],
+      "purpose": "Number of items in the array, keys in the object, or characters in the string at a path in JSON; 0 for anything else or a missing path.",
+      "description": "Number of items in the array, keys in the object, or characters in the string at a path in JSON; 0 for anything else or a missing path.",
+      "args": "json — JSON text, e.g. {{getchatvar::state}}; [path] — Path such as party[0].name, items[-1] or [\"key.with.dots\"]; omit for the whole value",
+      "returns": "integer",
+      "usage": "{{jsonLength::json::[path]}}"
+    },
+    {
+      "category": "JSON",
+      "subcategory": "",
+      "source_category": "JSON",
+      "name": "jsonPretty",
+      "syntax": "{{jsonPretty::json}}",
+      "macro": "{{jsonPretty::json}}",
+      "aliases": [
+        "{{json_pretty::json}}"
+      ],
+      "purpose": "Format JSON with 2-space indentation. Invalid JSON comes back unchanged.",
+      "description": "Format JSON with 2-space indentation. Invalid JSON comes back unchanged.",
+      "args": "json — JSON text, e.g. {{getchatvar::state}}",
+      "returns": "string",
+      "usage": "{{jsonPretty::json}}"
+    },
+    {
+      "category": "JSON",
+      "subcategory": "",
+      "source_category": "JSON",
+      "name": "jsonSet",
+      "syntax": "{{jsonSet::json::path::[value]}}",
+      "macro": "{{jsonSet::json::path::[value]}}",
+      "aliases": [
+        "{{json_set::json::path::[value]}}"
+      ],
+      "purpose": "Return the JSON with a value written at a path, creating missing objects and arrays ([] appends). A value that parses as JSON is stored as JSON, anything else as a string. On failure the JSON comes back unchanged.",
+      "description": "Return the JSON with a value written at a path, creating missing objects and arrays ([] appends). A value that parses as JSON is stored as JSON, anything else as a string. On failure the JSON comes back unchanged. Usage: {{jsonSet::{{getchatvar::state}}::party[0].hp::10}} or {{jsonSet::json::path}}value{{/jsonSet}}",
+      "args": "json — JSON text, e.g. {{getchatvar::state}}; path — Path such as party[0].name, items[-1] or [\"key.with.dots\"]; [value] — Value to write (or use the scoped body)",
+      "returns": "string",
+      "usage": "{{jsonSet::json::path::[value]}}"
     },
     {
       "category": "Lists",
@@ -2161,6 +2402,34 @@
       "usage": "{{round::value::[decimals]}}"
     },
     {
+      "category": "MCP",
+      "subcategory": "",
+      "source_category": "MCP",
+      "name": "mcpTools",
+      "syntax": "{{mcpTools}}",
+      "macro": "{{mcpTools}}",
+      "aliases": [],
+      "purpose": "Lists the MCP function names and descriptions available for this generation. Place in a preset block to control its role and position.",
+      "description": "Lists the MCP function names and descriptions available for this generation. Place in a preset block to control its role and position.",
+      "args": "",
+      "returns": "string",
+      "usage": "{{mcpTools}}"
+    },
+    {
+      "category": "MCP",
+      "subcategory": "",
+      "source_category": "MCP",
+      "name": "mcpToolsActive",
+      "syntax": "{{mcpToolsActive}}",
+      "macro": "{{mcpToolsActive}}",
+      "aliases": [],
+      "purpose": "Returns 'yes' when MCP tools are available for this generation, otherwise 'no'.",
+      "description": "Returns 'yes' when MCP tools are available for this generation, otherwise 'no'.",
+      "args": "",
+      "returns": "boolean",
+      "usage": "{{mcpToolsActive}}"
+    },
+    {
       "category": "Memory",
       "subcategory": "",
       "source_category": "memory",
@@ -2196,8 +2465,8 @@
       "syntax": "{{cortexActive}}",
       "macro": "{{cortexActive}}",
       "aliases": [],
-      "purpose": "Returns 'yes' if the Memory Cortex is enabled and produced results, 'no' otherwise.",
-      "description": "Returns 'yes' if the Memory Cortex is enabled and produced results, 'no' otherwise.",
+      "purpose": "Returns 'yes' when this prompt has Memory Cortex content, 'no' otherwise. Checks available context, not the master toggle.",
+      "description": "Returns 'yes' when this prompt has Memory Cortex content, 'no' otherwise. Checks available context, not the master toggle.",
       "args": "",
       "returns": "",
       "usage": "{{cortexActive}}"
@@ -2270,8 +2539,8 @@
       "syntax": "{{entities::[count]}}",
       "macro": "{{entities::[count]}}",
       "aliases": [],
-      "purpose": "Active entity snapshots with facts and relationships from the Memory Cortex.",
-      "description": "Active entity snapshots with facts and relationships from the Memory Cortex.",
+      "purpose": "Active entity snapshots with descriptions and facts from the Memory Cortex. Use {{relationships}} for relationship edges.",
+      "description": "Active entity snapshots with descriptions and facts from the Memory Cortex. Use {{relationships}} for relationship edges.",
       "args": "[count] — Max entities to include",
       "returns": "",
       "usage": "{{entities::[count]}}"
@@ -2676,8 +2945,8 @@
       "syntax": "{{pick::item1::item2}}",
       "macro": "{{pick::item1::item2}}",
       "aliases": [],
-      "purpose": "Pick a random item from a list of arguments. Stable per evaluation when seeded.",
-      "description": "Pick a random item from a list of arguments. Stable per evaluation when seeded.",
+      "purpose": "Pick a random item from a ::- or comma-separated list of arguments. Stable per evaluation when seeded.",
+      "description": "Pick a random item from a ::- or comma-separated list of arguments. Stable per evaluation when seeded.",
       "args": "",
       "returns": "string",
       "usage": "{{pick::item1::item2}}"
@@ -2690,8 +2959,8 @@
       "syntax": "{{random::item1::item2}}",
       "macro": "{{random::item1::item2}}",
       "aliases": [],
-      "purpose": "Random integer between min and max (inclusive), or pick a random item from a list of strings",
-      "description": "Random integer between min and max (inclusive), or pick a random item from a list of strings",
+      "purpose": "Random integer between min and max (inclusive), or pick a random item from a ::- or comma-separated list",
+      "description": "Random integer between min and max (inclusive), or pick a random item from a ::- or comma-separated list",
       "args": "min_or_item1 — Minimum value or first item; max_or_item2 — Maximum value or second item",
       "returns": "string",
       "usage": "{{random::item1::item2}}"
@@ -2780,13 +3049,14 @@
       "syntax": "{{hasVar::name}}",
       "macro": "{{hasVar::name}}",
       "aliases": [
+        "{{varexists::name}}",
         "{{hasPromptVar::name}}",
         "{{hasPresetVar::name}}"
       ],
-      "purpose": "Returns 'true' if the named prompt variable is resolvable (runtime, schema, or default), 'false' otherwise.",
-      "description": "Returns 'true' if the named prompt variable is resolvable (runtime, schema, or default), 'false' otherwise.",
+      "purpose": "Returns 'true' if a local variable exists or a prompt variable has a configured value or default, 'false' otherwise.",
+      "description": "Returns 'true' if a local variable exists or a prompt variable has a configured value or default, 'false' otherwise.",
       "args": "name — Variable name",
-      "returns": "",
+      "returns": "boolean",
       "usage": "{{hasVar::name}}"
     },
     {
@@ -2901,6 +3171,57 @@
       "args": "key — Sealed block key",
       "returns": "string",
       "usage": "{{presetBlock::key}}"
+    },
+    {
+      "category": "State",
+      "subcategory": "",
+      "source_category": "State",
+      "name": "promptBlockDepth",
+      "syntax": "{{promptBlockDepth}}",
+      "macro": "{{promptBlockDepth}}",
+      "aliases": [
+        "{{blockDepth}}",
+        "{{prompt_block_depth}}"
+      ],
+      "purpose": "Configured insertion depth of the preset prompt block currently being rendered",
+      "description": "Configured insertion depth of the preset prompt block currently being rendered",
+      "args": "",
+      "returns": "integer",
+      "usage": "{{promptBlockDepth}}"
+    },
+    {
+      "category": "State",
+      "subcategory": "",
+      "source_category": "State",
+      "name": "promptBlockPosition",
+      "syntax": "{{promptBlockPosition}}",
+      "macro": "{{promptBlockPosition}}",
+      "aliases": [
+        "{{blockPosition}}",
+        "{{prompt_block_position}}"
+      ],
+      "purpose": "Configured chat position of the preset prompt block currently being rendered",
+      "description": "Configured chat position of the preset prompt block currently being rendered",
+      "args": "",
+      "returns": "string",
+      "usage": "{{promptBlockPosition}}"
+    },
+    {
+      "category": "State",
+      "subcategory": "",
+      "source_category": "State",
+      "name": "promptBlockRole",
+      "syntax": "{{promptBlockRole}}",
+      "macro": "{{promptBlockRole}}",
+      "aliases": [
+        "{{blockRole}}",
+        "{{prompt_block_role}}"
+      ],
+      "purpose": "Configured role of the preset prompt block currently being rendered",
+      "description": "Configured role of the preset prompt block currently being rendered",
+      "args": "",
+      "returns": "string",
+      "usage": "{{promptBlockRole}}"
     },
     {
       "category": "State",
@@ -3205,8 +3526,8 @@
       "aliases": [
         "{{idle_duration}}"
       ],
-      "purpose": "Human-readable time since last message",
-      "description": "Human-readable time since last message",
+      "purpose": "Human-readable time since the last assistant message",
+      "description": "Human-readable time since the last assistant message",
       "args": "",
       "returns": "string",
       "usage": "{{idleDuration}}"
@@ -3301,6 +3622,20 @@
       "category": "Variables",
       "subcategory": "",
       "source_category": "Variables",
+      "name": "addchatvarkey",
+      "syntax": "{{addchatvarkey::key::path::value}}",
+      "macro": "{{addchatvarkey::key::path::value}}",
+      "aliases": [],
+      "purpose": "Add a number to the value at a path in a chat-scoped persisted variable holding JSON; a missing or null value starts at 0. Returns the new value.",
+      "description": "Add a number to the value at a path in a chat-scoped persisted variable holding JSON; a missing or null value starts at 0. Returns the new value.",
+      "args": "key — Variable name; path — Path inside the JSON value, e.g. party[0].name, items[-1] or [\"key.with.dots\"]; value — Number to add",
+      "returns": "number",
+      "usage": "{{addchatvarkey::key::path::value}}"
+    },
+    {
+      "category": "Variables",
+      "subcategory": "",
+      "source_category": "Variables",
       "name": "addgvar",
       "syntax": "{{addgvar::key::value}}",
       "macro": "{{addgvar::key::value}}",
@@ -3317,6 +3652,22 @@
       "category": "Variables",
       "subcategory": "",
       "source_category": "Variables",
+      "name": "addgvarkey",
+      "syntax": "{{addgvarkey::key::path::value}}",
+      "macro": "{{addgvarkey::key::path::value}}",
+      "aliases": [
+        "{{addglobalvarkey::key::path::value}}"
+      ],
+      "purpose": "Add a number to the value at a path in a global variable holding JSON; a missing or null value starts at 0. Returns the new value.",
+      "description": "Add a number to the value at a path in a global variable holding JSON; a missing or null value starts at 0. Returns the new value.",
+      "args": "key — Variable name; path — Path inside the JSON value, e.g. party[0].name, items[-1] or [\"key.with.dots\"]; value — Number to add",
+      "returns": "number",
+      "usage": "{{addgvarkey::key::path::value}}"
+    },
+    {
+      "category": "Variables",
+      "subcategory": "",
+      "source_category": "Variables",
       "name": "addvar",
       "syntax": "{{addvar::key::value}}",
       "macro": "{{addvar::key::value}}",
@@ -3326,6 +3677,20 @@
       "args": "key — Variable name; value — Number to add",
       "returns": "number",
       "usage": "{{addvar::key::value}}"
+    },
+    {
+      "category": "Variables",
+      "subcategory": "",
+      "source_category": "Variables",
+      "name": "addvarkey",
+      "syntax": "{{addvarkey::key::path::value}}",
+      "macro": "{{addvarkey::key::path::value}}",
+      "aliases": [],
+      "purpose": "Add a number to the value at a path in a local variable holding JSON; a missing or null value starts at 0. Returns the new value.",
+      "description": "Add a number to the value at a path in a local variable holding JSON; a missing or null value starts at 0. Returns the new value.",
+      "args": "key — Variable name; path — Path inside the JSON value, e.g. party[0].name, items[-1] or [\"key.with.dots\"]; value — Number to add",
+      "returns": "number",
+      "usage": "{{addvarkey::key::path::value}}"
     },
     {
       "category": "Variables",
@@ -3391,6 +3756,20 @@
       "category": "Variables",
       "subcategory": "",
       "source_category": "Variables",
+      "name": "deletechatvarkey",
+      "syntax": "{{deletechatvarkey::key::path}}",
+      "macro": "{{deletechatvarkey::key::path}}",
+      "aliases": [],
+      "purpose": "Delete the value at a path in a chat-scoped persisted variable holding JSON (array items are spliced out)",
+      "description": "Delete the value at a path in a chat-scoped persisted variable holding JSON (array items are spliced out)",
+      "args": "key — Variable name; path — Path inside the JSON value, e.g. party[0].name, items[-1] or [\"key.with.dots\"]",
+      "returns": "string",
+      "usage": "{{deletechatvarkey::key::path}}"
+    },
+    {
+      "category": "Variables",
+      "subcategory": "",
+      "source_category": "Variables",
       "name": "deletegvar",
       "syntax": "{{deletegvar::key}}",
       "macro": "{{deletegvar::key}}",
@@ -3404,6 +3783,22 @@
       "args": "key — Variable name",
       "returns": "string",
       "usage": "{{deletegvar::key}}"
+    },
+    {
+      "category": "Variables",
+      "subcategory": "",
+      "source_category": "Variables",
+      "name": "deletegvarkey",
+      "syntax": "{{deletegvarkey::key::path}}",
+      "macro": "{{deletegvarkey::key::path}}",
+      "aliases": [
+        "{{deleteglobalvarkey::key::path}}"
+      ],
+      "purpose": "Delete the value at a path in a global variable holding JSON (array items are spliced out)",
+      "description": "Delete the value at a path in a global variable holding JSON (array items are spliced out)",
+      "args": "key — Variable name; path — Path inside the JSON value, e.g. party[0].name, items[-1] or [\"key.with.dots\"]",
+      "returns": "string",
+      "usage": "{{deletegvarkey::key::path}}"
     },
     {
       "category": "Variables",
@@ -3425,6 +3820,20 @@
       "category": "Variables",
       "subcategory": "",
       "source_category": "Variables",
+      "name": "deletevarkey",
+      "syntax": "{{deletevarkey::key::path}}",
+      "macro": "{{deletevarkey::key::path}}",
+      "aliases": [],
+      "purpose": "Delete the value at a path in a local variable holding JSON (array items are spliced out)",
+      "description": "Delete the value at a path in a local variable holding JSON (array items are spliced out)",
+      "args": "key — Variable name; path — Path inside the JSON value, e.g. party[0].name, items[-1] or [\"key.with.dots\"]",
+      "returns": "string",
+      "usage": "{{deletevarkey::key::path}}"
+    },
+    {
+      "category": "Variables",
+      "subcategory": "",
+      "source_category": "Variables",
       "name": "getchatvar",
       "syntax": "{{getchatvar::key}}",
       "macro": "{{getchatvar::key}}",
@@ -3434,6 +3843,20 @@
       "args": "key — Variable name",
       "returns": "string",
       "usage": "{{getchatvar::key}}"
+    },
+    {
+      "category": "Variables",
+      "subcategory": "",
+      "source_category": "Variables",
+      "name": "getchatvarkey",
+      "syntax": "{{getchatvarkey::key::[path]}}",
+      "macro": "{{getchatvarkey::key::[path]}}",
+      "aliases": [],
+      "purpose": "Read a value by path from a chat-scoped persisted variable holding JSON. Text comes back as written, objects and arrays as JSON; a missing variable or path gives an empty result.",
+      "description": "Read a value by path from a chat-scoped persisted variable holding JSON. Text comes back as written, objects and arrays as JSON; a missing variable or path gives an empty result. Usage: {{getchatvarkey::state::party[0].name}}",
+      "args": "key — Variable name; [path] — Path inside the JSON value, e.g. party[0].name, items[-1] or [\"key.with.dots\"]; omit for the whole value",
+      "returns": "string",
+      "usage": "{{getchatvarkey::key::[path]}}"
     },
     {
       "category": "Variables",
@@ -3455,6 +3878,23 @@
       "category": "Variables",
       "subcategory": "",
       "source_category": "Variables",
+      "name": "getgvarkey",
+      "syntax": "{{getgvarkey::key::[path]}}",
+      "macro": "{{getgvarkey::key::[path]}}",
+      "aliases": [
+        "{{getglobalvarkey::key::[path]}}",
+        "{{getglobalvarindex::key::[path]}}"
+      ],
+      "purpose": "Read a value by path from a global variable holding JSON. Text comes back as written, objects and arrays as JSON; a missing variable or path gives an empty result.",
+      "description": "Read a value by path from a global variable holding JSON. Text comes back as written, objects and arrays as JSON; a missing variable or path gives an empty result. Usage: {{getgvarkey::state::party[0].name}}",
+      "args": "key — Variable name; [path] — Path inside the JSON value, e.g. party[0].name, items[-1] or [\"key.with.dots\"]; omit for the whole value",
+      "returns": "string",
+      "usage": "{{getgvarkey::key::[path]}}"
+    },
+    {
+      "category": "Variables",
+      "subcategory": "",
+      "source_category": "Variables",
       "name": "getvar",
       "syntax": "{{getvar::key}}",
       "macro": "{{getvar::key}}",
@@ -3464,6 +3904,22 @@
       "args": "key — Variable name",
       "returns": "string",
       "usage": "{{getvar::key}}"
+    },
+    {
+      "category": "Variables",
+      "subcategory": "",
+      "source_category": "Variables",
+      "name": "getvarkey",
+      "syntax": "{{getvarkey::key::[path]}}",
+      "macro": "{{getvarkey::key::[path]}}",
+      "aliases": [
+        "{{getvarindex::key::[path]}}"
+      ],
+      "purpose": "Read a value by path from a local variable holding JSON. Text comes back as written, objects and arrays as JSON; a missing variable or path gives an empty result.",
+      "description": "Read a value by path from a local variable holding JSON. Text comes back as written, objects and arrays as JSON; a missing variable or path gives an empty result. Usage: {{getvarkey::state::party[0].name}}",
+      "args": "key — Variable name; [path] — Path inside the JSON value, e.g. party[0].name, items[-1] or [\"key.with.dots\"]; omit for the whole value",
+      "returns": "string",
+      "usage": "{{getvarkey::key::[path]}}"
     },
     {
       "category": "Variables",
@@ -3483,6 +3939,20 @@
       "category": "Variables",
       "subcategory": "",
       "source_category": "Variables",
+      "name": "haschatvarkey",
+      "syntax": "{{haschatvarkey::key::path}}",
+      "macro": "{{haschatvarkey::key::path}}",
+      "aliases": [],
+      "purpose": "Check whether a path exists in a chat-scoped persisted variable holding JSON (returns 'true' or 'false')",
+      "description": "Check whether a path exists in a chat-scoped persisted variable holding JSON (returns 'true' or 'false')",
+      "args": "key — Variable name; path — Path inside the JSON value, e.g. party[0].name, items[-1] or [\"key.with.dots\"]",
+      "returns": "boolean",
+      "usage": "{{haschatvarkey::key::path}}"
+    },
+    {
+      "category": "Variables",
+      "subcategory": "",
+      "source_category": "Variables",
       "name": "hasgvar",
       "syntax": "{{hasgvar::key}}",
       "macro": "{{hasgvar::key}}",
@@ -3495,6 +3965,36 @@
       "args": "key — Variable name",
       "returns": "boolean",
       "usage": "{{hasgvar::key}}"
+    },
+    {
+      "category": "Variables",
+      "subcategory": "",
+      "source_category": "Variables",
+      "name": "hasgvarkey",
+      "syntax": "{{hasgvarkey::key::path}}",
+      "macro": "{{hasgvarkey::key::path}}",
+      "aliases": [
+        "{{hasglobalvarkey::key::path}}"
+      ],
+      "purpose": "Check whether a path exists in a global variable holding JSON (returns 'true' or 'false')",
+      "description": "Check whether a path exists in a global variable holding JSON (returns 'true' or 'false')",
+      "args": "key — Variable name; path — Path inside the JSON value, e.g. party[0].name, items[-1] or [\"key.with.dots\"]",
+      "returns": "boolean",
+      "usage": "{{hasgvarkey::key::path}}"
+    },
+    {
+      "category": "Variables",
+      "subcategory": "",
+      "source_category": "Variables",
+      "name": "hasvarkey",
+      "syntax": "{{hasvarkey::key::path}}",
+      "macro": "{{hasvarkey::key::path}}",
+      "aliases": [],
+      "purpose": "Check whether a path exists in a local variable holding JSON (returns 'true' or 'false')",
+      "description": "Check whether a path exists in a local variable holding JSON (returns 'true' or 'false')",
+      "args": "key — Variable name; path — Path inside the JSON value, e.g. party[0].name, items[-1] or [\"key.with.dots\"]",
+      "returns": "boolean",
+      "usage": "{{hasvarkey::key::path}}"
     },
     {
       "category": "Variables",
@@ -3575,6 +4075,20 @@
       "category": "Variables",
       "subcategory": "",
       "source_category": "Variables",
+      "name": "setchatvarkey",
+      "syntax": "{{setchatvarkey::key::path::[value]}}",
+      "macro": "{{setchatvarkey::key::path::[value]}}",
+      "aliases": [],
+      "purpose": "Write a value by path into a chat-scoped persisted variable holding JSON, creating the variable and any missing objects or arrays ([] appends). A value that parses as JSON is stored as JSON, anything else as a string.",
+      "description": "Write a value by path into a chat-scoped persisted variable holding JSON, creating the variable and any missing objects or arrays ([] appends). A value that parses as JSON is stored as JSON, anything else as a string. Usage: {{setchatvarkey::state::party[0].hp::10}} or {{setchatvarkey::state::bio}}text{{/setchatvarkey}}",
+      "args": "key — Variable name; path — Path inside the JSON value, e.g. party[0].name, items[-1] or [\"key.with.dots\"]; [value] — Value to write (or use the scoped body)",
+      "returns": "string",
+      "usage": "{{setchatvarkey::key::path::[value]}}"
+    },
+    {
+      "category": "Variables",
+      "subcategory": "",
+      "source_category": "Variables",
       "name": "setgvar",
       "syntax": "{{setgvar::key::value}}",
       "macro": "{{setgvar::key::value}}",
@@ -3591,6 +4105,23 @@
       "category": "Variables",
       "subcategory": "",
       "source_category": "Variables",
+      "name": "setgvarkey",
+      "syntax": "{{setgvarkey::key::path::[value]}}",
+      "macro": "{{setgvarkey::key::path::[value]}}",
+      "aliases": [
+        "{{setglobalvarkey::key::path::[value]}}",
+        "{{setglobalvarindex::key::path::[value]}}"
+      ],
+      "purpose": "Write a value by path into a global variable holding JSON, creating the variable and any missing objects or arrays ([] appends). A value that parses as JSON is stored as JSON, anything else as a string.",
+      "description": "Write a value by path into a global variable holding JSON, creating the variable and any missing objects or arrays ([] appends). A value that parses as JSON is stored as JSON, anything else as a string. Usage: {{setgvarkey::state::party[0].hp::10}} or {{setgvarkey::state::bio}}text{{/setgvarkey}}",
+      "args": "key — Variable name; path — Path inside the JSON value, e.g. party[0].name, items[-1] or [\"key.with.dots\"]; [value] — Value to write (or use the scoped body)",
+      "returns": "string",
+      "usage": "{{setgvarkey::key::path::[value]}}"
+    },
+    {
+      "category": "Variables",
+      "subcategory": "",
+      "source_category": "Variables",
       "name": "setvar",
       "syntax": "{{setvar::key::value}}",
       "macro": "{{setvar::key::value}}",
@@ -3600,6 +4131,38 @@
       "args": "key — Variable name; value — Value to set",
       "returns": "string",
       "usage": "{{setvar::key::value}}"
+    },
+    {
+      "category": "Variables",
+      "subcategory": "",
+      "source_category": "Variables",
+      "name": "setvarkey",
+      "syntax": "{{setvarkey::key::path::[value]}}",
+      "macro": "{{setvarkey::key::path::[value]}}",
+      "aliases": [
+        "{{setvarindex::key::path::[value]}}"
+      ],
+      "purpose": "Write a value by path into a local variable holding JSON, creating the variable and any missing objects or arrays ([] appends). A value that parses as JSON is stored as JSON, anything else as a string.",
+      "description": "Write a value by path into a local variable holding JSON, creating the variable and any missing objects or arrays ([] appends). A value that parses as JSON is stored as JSON, anything else as a string. Usage: {{setvarkey::state::party[0].hp::10}} or {{setvarkey::state::bio}}text{{/setvarkey}}",
+      "args": "key — Variable name; path — Path inside the JSON value, e.g. party[0].name, items[-1] or [\"key.with.dots\"]; [value] — Value to write (or use the scoped body)",
+      "returns": "string",
+      "usage": "{{setvarkey::key::path::[value]}}"
+    },
+    {
+      "category": "Web Search",
+      "subcategory": "",
+      "source_category": "Web Search",
+      "name": "webSearchContext",
+      "syntax": "{{webSearchContext}}",
+      "macro": "{{webSearchContext}}",
+      "aliases": [
+        "{{web_search_context}}"
+      ],
+      "purpose": "Placement slot for results from a primary-generation web search. Empty unless the model calls web_search; otherwise uses the current prompt block's role and position.",
+      "description": "Placement slot for results from a primary-generation web search. Empty unless the model calls web_search; otherwise uses the current prompt block's role and position.",
+      "args": "",
+      "returns": "string",
+      "usage": "{{webSearchContext}}"
     }
   ]
 }

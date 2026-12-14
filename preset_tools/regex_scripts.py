@@ -12,13 +12,23 @@ named captures such as ``(?<name>...)``), which Python does not accept.
 
 from __future__ import annotations
 
+import re
 from copy import deepcopy
-from typing import Any, Literal, Optional
+from typing import Any, Literal, Optional, get_args
 
 
 RegexContainer = Literal["auto", "preset", "standalone"]
+RegexPlacement = Literal["user_input", "ai_output", "world_info", "reasoning", "memory"]
+RegexTarget = Literal["prompt", "response", "display"]
+RegexScope = Literal["global", "character", "chat"]
+RegexMacroMode = Literal["none", "find", "raw", "escaped", "after"]
+RegexMatchAction = Literal["move_top", "move_bottom", "repeat_back"]
+RegexRepeatPosition = Literal["start", "end", "start_nl", "end_nl"]
 STANDALONE_TYPE = "lumiverse_regex_scripts"
 REQUIRED_FIELDS = ("name", "script_id", "find_regex", "replace_string")
+MAX_REGEX_PATTERN_LENGTH = 50_000
+ACTION_TEMPLATE_FIELDS = ("title", "subtitle", "content", "cost", "limit")
+ACTION_EFFECT_TEMPLATES = {"set_state": "value", "draft": "content"}
 _STRING_FIELDS = (
     "name",
     "script_id",
@@ -30,10 +40,124 @@ _STRING_FIELDS = (
     "description",
     "folder",
 )
-_LIST_FIELDS = ("placement", "target", "trim_strings", "actions")
 _BOOL_FIELDS = ("run_on_edit", "disabled")
 _INT_OR_NONE_FIELDS = ("min_depth", "max_depth")
 _JS_FLAGS = frozenset("dgimsuvy")
+_ACTION_ID = re.compile(r"[A-Za-z][A-Za-z0-9_:.-]{0,63}")
+_STATE_KEY = re.compile(r"[A-Za-z][A-Za-z0-9_:.-]{0,127}")
+_MAX_ACTIONS = 50
+_MAX_ACTION_FIELD_LENGTH = 10_000
+
+
+def js_length(value: str) -> int:
+    """Count UTF-16 code units, as Lumiverse does for input limits."""
+    return len(value.encode("utf-16-le", errors="surrogatepass")) // 2
+
+
+def _check_action_text(
+    item: dict[str, Any], key: str, path: str, errors: list[str], *, required: bool = False
+) -> None:
+    value = item.get(key, "")
+    if not isinstance(value, str):
+        errors.append(f"'{path}.{key}' must be a string")
+    elif required and not value.strip():
+        errors.append(f"'{path}.{key}' must not be blank")
+    elif js_length(value) > _MAX_ACTION_FIELD_LENGTH:
+        errors.append(f"'{path}.{key}' must be at most {_MAX_ACTION_FIELD_LENGTH:,} characters")
+
+
+def _check_action_effects(action: dict[str, Any], path: str, errors: list[str]) -> None:
+    effects = action.get("effects", [])
+    if not isinstance(effects, list) or len(effects) > 16:
+        errors.append(f"'{path}.effects' must be an array of at most 16 effects")
+        return
+    if action.get("type") == "effects" and not effects:
+        errors.append(f"'{path}.effects' must contain at least one effect for an effects-only action")
+    seen: set[str] = set()
+    for index, effect in enumerate(effects):
+        field = f"{path}.effects[{index}]"
+        kind = effect.get("type") if isinstance(effect, dict) else None
+        if kind not in ("set_state", "draft", "fork"):
+            errors.append(f"'{field}.type' must be set_state, draft, or fork")
+            continue
+        if kind == "set_state":
+            key = effect.get("key")
+            if not isinstance(key, str) or not _STATE_KEY.fullmatch(key.strip()):
+                errors.append(f"'{field}.key' must be a fixed state key without capture references")
+            if "value" not in effect:
+                errors.append(f"'{field}.value' must be a string")
+            else:
+                _check_action_text(effect, "value", field, errors)
+            continue
+        if action.get("type") != "effects":
+            errors.append(f"'{field}' requires an effects-only action")
+        if kind in seen:
+            errors.append(f"'{path}' may contain only one {kind} effect")
+        seen.add(kind)
+        if kind == "draft":
+            _check_action_text(effect, "content", field, errors, required=True)
+            if effect.get("mode") not in ("replace", "append"):
+                errors.append(f"'{field}.mode' must be replace or append")
+
+
+def validate_regex_actions(actions: Any) -> list[str]:
+    """Check associative display actions and effects before Lumiverse import."""
+    if not isinstance(actions, list) or len(actions) > _MAX_ACTIONS:
+        return [f"'actions' must be an array of at most {_MAX_ACTIONS} actions"]
+    errors: list[str] = []
+    ids: set[str] = set()
+    for index, action in enumerate(actions):
+        path = f"actions[{index}]"
+        if not isinstance(action, dict):
+            errors.append(f"'{path}' must be an object")
+            continue
+        action_id = action.get("id")
+        if not isinstance(action_id, str) or not _ACTION_ID.fullmatch(action_id.strip()):
+            errors.append(f"'{path}.id' must start with a letter and use only letters, digits, _, :, . or - (max 64)")
+        elif action_id.strip() in ids:
+            errors.append(f"duplicate action id '{action_id.strip()}'")
+        else:
+            ids.add(action_id.strip())
+
+        kind = action.get("type")
+        if kind not in ("send", "append", "effects"):
+            errors.append(f"'{path}.type' must be send, append, or effects")
+        multi_select = action.get("multi_select", False)
+        if not isinstance(multi_select, bool) or (multi_select and kind == "effects"):
+            errors.append(f"'{path}.multi_select' must be a boolean and false for effects-only actions")
+        for field in ACTION_TEMPLATE_FIELDS:
+            _check_action_text(action, field, path, errors, required=field == "content" and kind in ("send", "append"))
+        _check_action_effects(action, path, errors)
+    return errors
+
+
+def _normalize_regex_actions(actions: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Fill import-required fields on authored actions, preserving extensions."""
+    actions = deepcopy(actions)
+    for action in actions:
+        for key, default in (("title", ""), ("subtitle", ""), ("content", ""),
+                             ("cost", "1"), ("limit", "3"), ("multi_select", False)):
+            action.setdefault(key, default)
+        action["id"] = action["id"].strip()
+        for effect in action.get("effects", []):
+            if effect["type"] == "set_state":
+                effect["key"] = effect["key"].strip()
+    return actions
+
+
+def validate_match_actions(metadata: dict[str, Any]) -> list[str]:
+    actions = metadata.get("match_actions", [])
+    supported = get_args(RegexMatchAction)
+    errors: list[str] = []
+    if not isinstance(actions, list) or any(action not in supported for action in actions):
+        errors.append("'metadata.match_actions' must be an array of move_top, move_bottom, or repeat_back")
+    elif "move_top" in actions and "move_bottom" in actions:
+        errors.append("'metadata.match_actions' cannot contain both move_top and move_bottom")
+    if "repeat_position" in metadata and metadata["repeat_position"] not in get_args(RegexRepeatPosition):
+        errors.append("'metadata.repeat_position' must be start, end, start_nl, or end_nl")
+    if "repeat_raw_match" in metadata and not isinstance(metadata["repeat_raw_match"], bool):
+        errors.append("'metadata.repeat_raw_match' must be a boolean")
+    return errors
 
 
 def new_regex_export(*, exported_at: int = 0) -> dict[str, Any]:
@@ -133,7 +257,7 @@ def new_regex_script(
     replace_string: str,
     flags: str = "gi",
     placement: Optional[list[str]] = None,
-    target: Optional[list[str]] = None,
+    target: Optional[list[str] | str] = None,
     scope: str = "global",
     disabled: bool = False,
     description: str = "",
@@ -150,7 +274,7 @@ def new_regex_script(
         "placement": list(placement if placement is not None else ["ai_output"]),
         "scope": scope,
         "scope_id": None,
-        "target": list(target if target is not None else ["display"]),
+        "target": [target] if isinstance(target, str) else list(target if target is not None else ["display"]),
         "min_depth": None,
         "max_depth": None,
         "trim_strings": [],
@@ -160,6 +284,7 @@ def new_regex_script(
         "sort_order": sort_order,
         "description": description,
         "folder": "",
+        "actions": [],
         "metadata": {},
     }
     if options:
@@ -173,6 +298,9 @@ def new_regex_script(
     result = validate_regex_script(script)
     if result["errors"]:
         raise ValueError("; ".join(result["errors"]))
+    script["actions"] = _normalize_regex_actions(script["actions"])
+    if script.get("trim_strings") is False:
+        script["trim_strings"] = []
     return script
 
 
@@ -188,9 +316,12 @@ def validate_regex_script(script: dict[str, Any]) -> dict[str, list[str]]:
     for field in _STRING_FIELDS:
         if field in script and not isinstance(script[field], str):
             errors.append(f"'{field}' must be a string")
-    for field in ("name", "script_id", "find_regex"):
-        if isinstance(script.get(field), str) and not script[field]:
-            errors.append(f"'{field}' must not be empty")
+    for field in ("name", "script_id"):
+        if isinstance(script.get(field), str) and not script[field].strip():
+            errors.append(f"'{field}' must not be blank")
+    pattern = script.get("find_regex")
+    if isinstance(pattern, str) and not 0 < js_length(pattern) <= MAX_REGEX_PATTERN_LENGTH:
+        errors.append(f"'find_regex' must contain between 1 and {MAX_REGEX_PATTERN_LENGTH:,} characters")
 
     flags = script.get("flags")
     if isinstance(flags, str):
@@ -200,44 +331,49 @@ def validate_regex_script(script: dict[str, Any]) -> dict[str, list[str]]:
             errors.append(f"'flags' contains unsupported JavaScript flags: {''.join(invalid)}")
         if duplicates:
             errors.append(f"'flags' contains duplicate flags: {''.join(duplicates)}")
+        if "u" in flags and "v" in flags:
+            errors.append("'flags' cannot contain both u and v")
 
-    for field in _LIST_FIELDS:
-        if field in script and not isinstance(script[field], list):
-            errors.append(f"'{field}' must be an array")
-    for field in ("placement", "target", "trim_strings"):
-        if isinstance(script.get(field), list) and not all(isinstance(v, str) for v in script[field]):
-            errors.append(f"'{field}' entries must be strings")
+    for field, choices in (("placement", get_args(RegexPlacement)), ("target", get_args(RegexTarget))):
+        if field in script:
+            values = script[field]
+            if field == "target" and isinstance(values, str):
+                values = [values]  # Lumiverse also accepts legacy single-target exports.
+            if not isinstance(values, list) or (field == "target" and not values) or any(value not in choices for value in values):
+                errors.append(f"'{field}' must contain supported values: {', '.join(choices)}")
+        else:
+            warnings.append(f"missing optional field '{field}'")
+    for field, choices in (("scope", get_args(RegexScope)), ("substitute_macros", get_args(RegexMacroMode))):
+        if field in script and script[field] not in choices:
+            errors.append(f"'{field}' must be one of: {', '.join(choices)}")
+    scope_id = script.get("scope_id")
+    if scope_id is not None and not isinstance(scope_id, str):
+        errors.append("'scope_id' must be a string or null")
+    elif script.get("scope") in ("chat", "character") and not (scope_id and scope_id.strip()):
+        errors.append("'scope_id' is required for chat and character scopes")
+    trim_strings = script.get("trim_strings", [])
+    if trim_strings is False:
+        warnings.append("legacy 'trim_strings: false' should be [] for Lumiverse import")
+    elif not isinstance(trim_strings, list) or not all(isinstance(value, str) for value in trim_strings):
+        errors.append("'trim_strings' must be an array of strings")
     for field in _BOOL_FIELDS:
         if field in script and not isinstance(script[field], bool):
             errors.append(f"'{field}' must be a boolean")
     for field in _INT_OR_NONE_FIELDS:
         value = script.get(field)
-        if field in script and value is not None and (not isinstance(value, int) or isinstance(value, bool)):
-            errors.append(f"'{field}' must be an integer or null")
+        if value is not None and (type(value) is not int or value < 0):
+            errors.append(f"'{field}' must be a non-negative integer or null")
+    if all(type(script.get(field)) is int for field in _INT_OR_NONE_FIELDS) and script["min_depth"] > script["max_depth"]:
+        errors.append("'min_depth' cannot exceed 'max_depth'")
     if "sort_order" in script and (not isinstance(script["sort_order"], int) or isinstance(script["sort_order"], bool)):
         errors.append("'sort_order' must be an integer")
-    if "metadata" in script and not isinstance(script["metadata"], dict):
-        errors.append("'metadata' must be an object")
-
-    actions = script.get("actions")
-    if isinstance(actions, list):
-        action_ids: set[str] = set()
-        for index, action in enumerate(actions):
-            if not isinstance(action, dict):
-                errors.append(f"'actions[{index}]' must be an object")
-                continue
-            action_id = action.get("id")
-            if not isinstance(action_id, str) or not action_id:
-                errors.append(f"'actions[{index}].id' must be a non-empty string")
-            elif action_id in action_ids:
-                errors.append(f"duplicate action id '{action_id}'")
-            else:
-                action_ids.add(action_id)
-
-    if "placement" not in script:
-        warnings.append("missing optional field 'placement'")
-    if "target" not in script:
-        warnings.append("missing optional field 'target'")
+    if "metadata" in script:
+        if isinstance(script["metadata"], dict):
+            errors.extend(validate_match_actions(script["metadata"]))
+        else:
+            errors.append("'metadata' must be an object")
+    if "actions" in script:
+        errors.extend(validate_regex_actions(script["actions"]))
     return {"errors": errors, "warnings": warnings}
 
 
@@ -327,7 +463,10 @@ def insert_regex_script(
         index = len(scripts)
     if index < 0 or index > len(scripts):
         raise ValueError(f"index must be between 0 and {len(scripts)}")
-    scripts.insert(index, deepcopy(script))
+    copy = deepcopy(script)
+    if copy.get("trim_strings") is False:
+        copy["trim_strings"] = []
+    scripts.insert(index, copy)
     return index, kind
 
 
@@ -344,6 +483,8 @@ def update_regex_script(
     current, index, kind = find_regex_script(document, identifier)
     candidate = deepcopy(current)
     candidate.update(deepcopy(updates))
+    if isinstance(updates.get("target"), str):
+        candidate["target"] = [updates["target"]]
     for field in remove_fields or []:
         if field in REQUIRED_FIELDS:
             raise ValueError(f"cannot remove required field '{field}'")
@@ -352,6 +493,10 @@ def update_regex_script(
     result = validate_regex_script(candidate)
     if result["errors"]:
         raise ValueError("; ".join(result["errors"]))
+    if "actions" in updates and "actions" in candidate:
+        candidate["actions"] = _normalize_regex_actions(candidate["actions"])
+    if candidate.get("trim_strings") is False:
+        candidate["trim_strings"] = []
 
     scripts, _ = regex_scripts(document, container=kind)
     new_id = candidate["script_id"]

@@ -33,14 +33,17 @@ import subprocess
 import sys
 from typing import Any, Optional
 
+from .regex_scripts import ACTION_EFFECT_TEMPLATES, ACTION_TEMPLATE_FIELDS, MAX_REGEX_PATTERN_LENGTH, js_length
+
 # ---------------------------------------------------------------------------
 # Findings
 # ---------------------------------------------------------------------------
 
 _JS_FLAGS = frozenset("dgimsuvy")
 _NAME_RE = re.compile(r"[A-Za-z_$][A-Za-z0-9_$]*")
-_QUANT_RE = re.compile(r"\{(\d+)(,(\d*))?\}")
+_QUANT_RE = re.compile(r"\{([0-9]+)(,([0-9]*))?\}")
 _HEX = frozenset("0123456789abcdefABCDEF")
+_DECIMAL = frozenset("0123456789")
 _PYTHON_ISM_ESCAPES = frozenset("AZz")
 # Two-character sequences in a replace_string that are almost always
 # over-escaped JSON rather than intentional literal text.
@@ -273,12 +276,12 @@ def lint_js_pattern(pattern: str, flags: str = "") -> tuple[list[dict[str, Any]]
                 else:
                     warn("invalid_backref", "\\k must be followed by <name>", i)
                     i += 2
-            elif e.isdigit():
+            elif e in _DECIMAL:
                 if e == "0":
                     i += 2
                 else:
                     j = i + 1
-                    while j < n and j - (i + 1) < 2 and pattern[j].isdigit():
+                    while j < n and j - (i + 1) < 2 and pattern[j] in _DECIMAL:
                         j += 1
                     numeric_backrefs.append((int(pattern[i + 1 : j]), i))
                     i = j
@@ -377,10 +380,12 @@ def lint_js_pattern(pattern: str, flags: str = "") -> tuple[list[dict[str, Any]]
         if c == "{":
             m = _QUANT_RE.match(pattern, i)
             if m:
-                lo = int(m.group(1))
+                lo_text = m.group(1)
                 hi_text = m.group(3)
-                if hi_text and lo > int(hi_text):
-                    err("reversed_range", f"quantifier {{{lo},{hi_text}}} has a minimum above its maximum", i)
+                if hi_text:
+                    lo, hi = lo_text.lstrip("0"), hi_text.lstrip("0")
+                    if (len(lo), lo) > (len(hi), hi):
+                        err("reversed_range", "quantifier has a minimum above its maximum", i)
                 if not prev_quantifiable:
                     err("nothing_to_repeat", f"quantifier '{m.group(0)}' has nothing to repeat", i)
                 prev_quantifiable, prev_was_quantifier = False, True
@@ -429,6 +434,8 @@ def check_replacement_refs(
     group_names: list[str],
     capture_count: int,
     field: str = "replace_string",
+    *,
+    native: bool = True,
 ) -> list[dict[str, Any]]:
     """Check ``$<name>`` / ``$N`` references against the pattern's groups."""
     findings: list[dict[str, Any]] = []
@@ -458,14 +465,14 @@ def check_replacement_refs(
                 ))
             i = end + 1
             continue
-        if nxt.isdigit():
+        if nxt in _DECIMAL:
             j = i + 1
-            while j < n and j - (i + 1) < 2 and text[j].isdigit():
+            while j < n and j - (i + 1) < 2 and text[j] in _DECIMAL:
                 j += 1
             num = int(text[i + 1 : j])
             if num > capture_count:
                 single = int(text[i + 1])
-                if single <= capture_count:
+                if native and j == i + 3 and 1 <= single <= capture_count:
                     findings.append(_finding(
                         "warning", "ambiguous_numeric_ref",
                         f"'${num}' in {field} exceeds the {capture_count} capture group(s); JavaScript will substitute group {single} followed by the literal '{text[i + 2 : j]}'",
@@ -491,30 +498,89 @@ _NODE_COMPILE_JS = """
 const items = JSON.parse(require('fs').readFileSync(0, 'utf8'));
 const out = [];
 for (const it of items) {
-  try { new RegExp(it.pattern, it.flags || ''); out.push({ok: true}); }
-  catch (e) { out.push({ok: false, message: String((e && e.message) || e)}); }
+  try {
+    const re = new RegExp(it.pattern, it.flags || '');
+    const result = {ok: true};
+    if (it.include_captures) {
+      try {
+        // The first alternative always matches before the user pattern runs.
+        // Its result still contains every capture slot and decoded group name.
+        const match = new RegExp('|(?:' + re.source + ')', re.flags).exec('');
+        result.capture_count = match.length - 1;
+        result.group_names = Object.keys(match.groups || {});
+      } catch (_) { /* Keep the original compile verdict if the probe cannot wrap this pattern. */ }
+    }
+    out.push(result);
+  } catch (e) {
+    out.push({ok: false, message: String((e && e.message) || e)});
+  }
 }
 process.stdout.write(JSON.stringify(out));
 """
 
-_NODE_RENDER_JS = """
+_NODE_RENDER_JS = r"""
 const q = JSON.parse(require('fs').readFileSync(0, 'utf8'));
-try {
-  const re = new RegExp(q.pattern, q.flags || '');
-  const matches = [];
-  if (re.global || re.sticky) {
-    let m, guard = 0;
-    while ((m = re.exec(q.text)) !== null && guard++ < 2000) {
-      matches.push({index: m.index, captured: m.slice(1), groups: Object.assign({}, m.groups)});
-      if (m.index === re.lastIndex) re.lastIndex++;
+
+// Lumiverse's raw capture expansion used for moves, repeat-back, and raw/after mode.
+function expand(template, match, text) {
+  return template.replace(/\$(\$|&|`|'|[0-9]{1,2}|<[^>]*>)/g, (token, key) => {
+    if (key === '$') return '$';
+    if (key === '&') return match[0];
+    if (key === '`') return text.slice(0, match.index);
+    if (key === "'") return text.slice(match.index + match[0].length);
+    if (key.startsWith('<')) {
+      const name = key.slice(1, -1);
+      return Object.prototype.hasOwnProperty.call(match.groups || {}, name) ? match.groups[name] ?? '' : token;
     }
+    const index = Number(key);
+    return index > 0 && index < match.length ? match[index] ?? '' : token;
+  });
+}
+
+try {
+  const moveTop = q.match_actions.includes('move_top');
+  const move = moveTop || q.match_actions.includes('move_bottom');
+  const flags = move ? q.flags.replace('g', '') || 'u' : q.flags;
+  const re = new RegExp(q.pattern, flags);
+  const first = re.exec(q.text);
+  const raw = q.mode === 'raw' || q.mode === 'after';
+  const replacement = q.mode === 'escaped' ? q.replacement.replace(/\$/g, '$$$$') : q.replacement;
+  let rendered;
+  if (first && move) {
+    const part = expand(q.replacement, first, q.text);
+    const rest = q.text.slice(0, first.index) + q.text.slice(first.index + first[0].length);
+    rendered = moveTop ? part + '\n' + rest : rest + '\n' + part;
+  } else if (!first && q.match_actions.includes('repeat_back') && q.previous_text != null) {
+    const prior = new RegExp(q.pattern, flags).exec(q.previous_text);
+    rendered = q.text;
+    if (prior) {
+      const part = q.repeat_raw_match ? prior[0] : expand(replacement, prior, q.previous_text);
+      const position = q.repeat_position ?? (q.replacement.split(' ', 2)[1] || 'end');
+      if (position === 'start') rendered = part + q.text;
+      if (position === 'end') rendered = q.text + part;
+      if (position === 'start_nl') rendered = part + '\n' + q.text;
+      if (position === 'end_nl') rendered = q.text + '\n' + part;
+    }
+  } else if (raw) {
+    rendered = q.text.replace(new RegExp(q.pattern, flags), (...args) => {
+      const groups = typeof args[args.length - 1] === 'object' ? args.pop() : undefined;
+      args.pop(); // input
+      const index = args.pop();
+      return expand(q.replacement, Object.assign(args, {index, groups}), q.text);
+    });
   } else {
-    const m = re.exec(q.text);
-    if (m) matches.push({index: m.index, captured: m.slice(1), groups: Object.assign({}, m.groups)});
+    rendered = q.text.replace(new RegExp(q.pattern, flags), replacement);
   }
-  const out = {ok: true, matched: matches.length > 0, matches};
-  if (q.replacement !== undefined) out.rendered = q.text.replace(re, q.replacement);
-  process.stdout.write(JSON.stringify(out));
+  const matches = [];
+  for (let match = first; match && matches.length < 2000; match = re.exec(q.text)) {
+    matches.push({index: match.index, captured: match.slice(1), groups: {...match.groups}});
+    if (!re.global || move) break;
+    if (match[0].length === 0) {
+      const wide = (re.unicode || re.unicodeSets) && q.text.codePointAt(re.lastIndex) > 0xffff;
+      re.lastIndex += wide ? 2 : 1;
+    }
+  }
+  process.stdout.write(JSON.stringify({ok: true, matched: !!first, matches, rendered}));
 } catch (e) {
   process.stdout.write(JSON.stringify({ok: false, message: String((e && e.message) || e)}));
 }
@@ -602,11 +668,13 @@ def engine_kind(refresh: bool = False) -> Optional[str]:
     return kind
 
 
-def engine_compile_many(pairs: list[tuple[str, str]]) -> Optional[list[dict[str, Any]]]:
+def engine_compile_many(
+    pairs: list[tuple[str, str]], *, include_captures: bool = False,
+) -> Optional[list[dict[str, Any]]]:
     """Compile ``(pattern, flags)`` pairs in one engine process.
 
-    Returns one ``{"ok": bool, "message"?: str}`` per pair, or None when no
-    engine is available.
+    Returns one verdict per pair, or None when no engine is available. The
+    Node-compatible engine can include the exact capture count and names.
     """
     if not pairs:
         return []
@@ -616,7 +684,10 @@ def engine_compile_many(pairs: list[tuple[str, str]]) -> Optional[list[dict[str,
     if kind == "node":
         if any(len(p) > _MAX_ENGINE_PATTERN for p, _ in pairs):
             return None
-        result = _run_node(_NODE_COMPILE_JS, [{"pattern": p, "flags": f} for p, f in pairs])
+        result = _run_node(_NODE_COMPILE_JS, [
+            {"pattern": pattern, "flags": flags, "include_captures": include_captures}
+            for pattern, flags in pairs
+        ])
         if result is None or len(result) != len(pairs):
             return None
         return result
@@ -627,13 +698,16 @@ def engine_compile_many(pairs: list[tuple[str, str]]) -> Optional[list[dict[str,
     return results
 
 
-def engine_compile(pattern: str, flags: str = "") -> Optional[dict[str, Any]]:
+def engine_compile(pattern: str, flags: str = "", *, include_captures: bool = False) -> Optional[dict[str, Any]]:
     """Compile one pattern.  None means no engine available."""
-    results = engine_compile_many([(pattern, flags)])
+    results = engine_compile_many([(pattern, flags)], include_captures=include_captures)
     return results[0] if results is not None else None
 
 
-def engine_render(pattern: str, flags: str, replacement: str, text: str) -> Optional[dict[str, Any]]:
+def engine_render(
+    pattern: str, flags: str, replacement: str, text: str, *,
+    mode: str = "none", metadata: Optional[dict[str, Any]] = None, previous_text: Optional[str] = None,
+) -> Optional[dict[str, Any]]:
     """Run a real replacement against sample text (node only).
 
     Returns ``{"ok", "matched", "matches", "rendered"}`` or an error dict;
@@ -641,17 +715,80 @@ def engine_render(pattern: str, flags: str, replacement: str, text: str) -> Opti
     """
     if engine_kind() != "node" or len(pattern) > _MAX_ENGINE_PATTERN:
         return None
-    return _run_node(_NODE_RENDER_JS, {
+    metadata = metadata or {}
+    result = _run_node(_NODE_RENDER_JS, {
         "pattern": pattern, "flags": flags, "replacement": replacement, "text": text,
-    })
+        "mode": mode, "match_actions": metadata.get("match_actions", []), "previous_text": previous_text,
+        "repeat_position": metadata.get("repeat_position"), "repeat_raw_match": metadata.get("repeat_raw_match", False),
+    }, timeout=3.0)
+    return result if result is not None else {"ok": False, "message": "The JavaScript preview timed out or failed"}
 
 
 # ---------------------------------------------------------------------------
 # Whole-script lint
 # ---------------------------------------------------------------------------
 
-_ACTION_TEXT_FIELDS = ("title", "subtitle", "content")
 _UNSET = object()
+_FIND_MACROS = re.compile(r"\{\{[\s\S]*?\}\}|<USER>|<BOT>|<CHAR>")
+_ACTION_TAG = re.compile(r"<[A-Za-z][\w:-]*(?:\s[^<>]*?)?\s*/?>", re.ASCII)
+_ACTION_ATTR = re.compile(r"\b(data-regex-action|id)\s*=\s*([\"'])(.*?)\2", re.IGNORECASE | re.ASCII)
+
+
+def regex_pattern_for_validation(script: dict[str, Any]) -> Optional[tuple[str, str]]:
+    """Mirror the backend's placeholder compile for regexes using macros."""
+    pattern = script.get("find_regex")
+    flags = script.get("flags", "")
+    if not isinstance(pattern, str) or not isinstance(flags, str) or js_length(pattern) > MAX_REGEX_PATTERN_LENGTH:
+        return None
+    if script.get("substitute_macros", "none") != "none":
+        pattern = _FIND_MACROS.sub("x", pattern)
+    return pattern, flags
+
+
+def _lint_actions(
+    actions: list[Any], replacement: str, target: Any, names: list[str], count: int,
+) -> list[dict[str, Any]]:
+    findings: list[dict[str, Any]] = []
+    bound_ids: set[str] = set()
+    explicit_ids: set[str] = set()
+    for tag in _ACTION_TAG.finditer(replacement):
+        association = _ACTION_ATTR.search(tag[0])
+        if association:
+            bound_ids.add(association[3])
+            if association[1].lower() == "data-regex-action":
+                explicit_ids.add(association[3])
+    defined_ids: set[str] = set()
+    for index, action in enumerate(actions):
+        if not isinstance(action, dict):
+            continue
+        path = f"actions[{index}]"
+        action_id = action.get("id")
+        if isinstance(action_id, str) and action_id.strip():
+            action_id = action_id.strip()
+            defined_ids.add(action_id)
+            if action_id not in bound_ids:
+                findings.append(_finding(
+                    "warning", "unbound_action", f"No literal data-regex-action or id matches '{action_id}' in replacement HTML",
+                    field=f"{path}.id",
+                ))
+        for key in ACTION_TEMPLATE_FIELDS:
+            value = action.get(key)
+            if isinstance(value, str):
+                findings += check_replacement_refs(value, names, count, f"{path}.{key}", native=False)
+        effects = action.get("effects")
+        if isinstance(effects, list):
+            for effect_index, effect in enumerate(effects):
+                if not isinstance(effect, dict) or not isinstance(effect.get("type"), str):
+                    continue
+                field = ACTION_EFFECT_TEMPLATES.get(effect["type"])
+                if field and isinstance(effect.get(field), str):
+                    findings += check_replacement_refs(effect[field], names, count, f"{path}.effects[{effect_index}].{field}", native=False)
+    for action_id in sorted(explicit_ids - defined_ids):
+        if _FIND_MACROS.search(action_id) is None and "$" not in action_id:
+            findings.append(_finding("warning", "undefined_action", f"data-regex-action '{action_id}' has no action definition", field="replace_string"))
+    if actions and target is not None and target != "display" and (not isinstance(target, list) or "display" not in target):
+        findings.append(_finding("warning", "action_requires_display", "Associative actions require the display target", field="target"))
+    return findings
 
 
 def lint_script(
@@ -665,15 +802,23 @@ def lint_script(
     pass the engine verdict in; the default sentinel means "compile it here
     when ``use_engine`` is set" and ``None`` disables engine checking.
     """
-    pattern = script.get("find_regex") or ""
-    flags = script.get("flags") or ""
-    findings, names, capture_count = lint_js_pattern(pattern, flags)
+    validation_pair = regex_pattern_for_validation(script)
+    findings: list[dict[str, Any]] = []
+    if validation_pair is None:
+        return findings  # Structural validation reports invalid field types and limits.
+    pattern, flags = validation_pair
+    if pattern != script.get("find_regex"):
+        findings.append(_finding("info", "find_macros_placeholder", "Validated find macros with placeholders. Live macro values can affect the compiled pattern."))
+    syntax_findings, names, capture_count = lint_js_pattern(pattern, flags)
+    findings += syntax_findings
 
     engine_result = compile_result
     if engine_result is _UNSET:
-        engine_result = engine_compile(pattern, flags) if (use_engine and pattern) else None
+        engine_result = engine_compile(pattern, flags, include_captures=True) if (use_engine and pattern) else None
     if engine_result is not None:
         if engine_result["ok"]:
+            names = engine_result.get("group_names", names)
+            capture_count = engine_result.get("capture_count", capture_count)
             # The engine is authoritative: keep the findings for
             # transparency but do not let approximation block a script
             # that really compiles.
@@ -687,24 +832,25 @@ def lint_script(
                 f"JavaScript engine rejected the pattern: {engine_result.get('message', 'invalid pattern')}",
                 field="find_regex",
             ))
-    elif use_engine and pattern and _errors(findings):
+    elif use_engine and pattern:
         findings.append(_finding(
             "info", "engine_unavailable",
             "no JavaScript engine is available, so this structural lint is the only pattern check performed",
             field="find_regex",
         ))
 
-    findings += check_replacement_refs(script.get("replace_string") or "", names, capture_count)
-
-    actions = script.get("actions")
+    replacement = script.get("replace_string")
+    metadata = script.get("metadata")
+    match_actions = metadata.get("match_actions") if isinstance(metadata, dict) else None
+    moves = isinstance(match_actions, list) and ("move_top" in match_actions or "move_bottom" in match_actions)
+    mode = script.get("substitute_macros", "none")
+    if not isinstance(replacement, str):
+        replacement = ""
+    if moves or mode != "escaped":
+        findings += check_replacement_refs(replacement, names, capture_count, native=not moves and mode not in ("raw", "after"))
+    actions = script.get("actions", [])
     if isinstance(actions, list):
-        for a_index, action in enumerate(actions):
-            if not isinstance(action, dict):
-                continue
-            for key in _ACTION_TEXT_FIELDS:
-                value = action.get(key)
-                if isinstance(value, str):
-                    findings += check_replacement_refs(value, names, capture_count, field=f"actions[{a_index}].{key}")
+        findings += _lint_actions(actions, replacement, script.get("target"), names, capture_count)
     return findings
 
 

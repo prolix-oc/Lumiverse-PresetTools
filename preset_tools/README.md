@@ -307,56 +307,107 @@ path plus `name`, `script_id`, and the two payloads (`find_regex` /
 create a new standalone JSON file, set `container="standalone"` explicitly.
 New scripts receive the complete modern field set used by `ThreadBare.json`,
 including `scope_id`, depth limits, `trim_strings`, `run_on_edit`, `folder`,
-and `metadata`. Supply less-common values such as `actions` through the
-structured `options` object.
+and `metadata`. Set less-common fields in `options`.
 
-Use `regex_update_script` for partial edits. Its `updates` object can contain
-any Lumiverse regex field, so long replacement HTML and interactive `actions`
-can be changed without disturbing unrelated settings. `remove_fields` deletes
-optional fields entirely. All writes preserve literal Unicode.
+Use `regex_update_script` for partial edits. `updates` accepts Lumiverse
+regex fields, and `remove_fields` deletes optional fields. `regex_get_script`
+returns a revision that can be passed as `expected_revision` on the update.
 
-#### Escaping-safe payloads
+#### File-backed payloads
 
-Regex payloads are the hardest thing for an LLM to pass through a JSON tool
-call — patterns are full of backslashes and replacements are full of quotes —
-so the regex tools are built to survive the common mistakes:
+For multiline HTML, CSS, or macro templates, write the content to a UTF-8
+`.html` or `.txt` file in the MCP workspace and pass its path as
+`replace_string_file`. This call updates the replacement in `scene_card`.
 
-- **File-based payloads.** Write the pattern or replacement HTML to a
-  workspace file first, then pass `find_regex_file` / `replace_string_file`
-  (create and update tools both accept them). This bypasses JSON escaping
-  entirely and is the recommended route for large card HTML. Pattern files
-  are whitespace-trimmed; replacement files are read verbatim.
-- **Automatic repairs** (`repair_escapes=true`, the default, with every
-  repair reported in the returned `diagnostics`):
-  `/.../flags` regex literals are stripped and their flags merged,
-  `new RegExp("...", "gi")` wrappers unwrapped, Python `(?P<name>` groups
-  converted to JavaScript `(?<name>`, JSON over-escaped doubled backslashes
-  sequences collapsed to single backslashes, and literal `\n` / `\t` / `\"`
-  sequences in replacements converted to real characters.
-  Pass `repair_escapes=false` for verbatim handling.
-- **Real syntax validation** (`strict=true`, the default). Before anything
-  is written, the pattern is compiled by an actual JavaScript engine when
-  one is available — `node` if on PATH, otherwise osascript JXA on macOS,
-  tunable via the `PRESET_TOOLS_JS` environment variable (`none` disables).
-  A conservative structural linter covers engines-less environments, and
-  when an engine is present its verdict wins. `$<name>` / `$1..$N`
-  references in `replace_string` and in `actions[].title` / `subtitle` /
-  `content` are verified against the capture groups the pattern actually
-  defines, which catches typo'd group names before they ship. A failing
-  script is rejected without modifying the file; pass `strict=false` to
-  save anyway.
+```json
+{
+  "path": "ThreadBare.json",
+  "identifier": "scene_card",
+  "replace_string_file": "templates/scene-card.html",
+  "return_script": false
+}
+```
 
-`regex_check_pattern` is a stateless pre-flight for this same pipeline:
-repair, lint, engine-compile, and — given `replace_string` plus
-`sample_text` — run the real substitution and return the rendered output and
-per-match capture details, so card HTML can be iterated on before touching a
-preset.
+The MCP embeds the replacement text verbatim, including line endings and
+literal backslashes. Use `find_regex_file` for a bare JavaScript pattern body
+with surrounding whitespace trimmed. Supply one source per field. File-only
+updates can omit `updates`. `return_script=false` returns a summary and
+revision. Lumiverse expands macros at runtime according to `substitute_macros`
+(`none`, `find`, `raw`, `escaped`, or `after`). Set it under `options` on create
+or `updates` on edit.
 
-`regex_validate` checks document structure, field types, JavaScript flag
-metadata, and unique IDs, and (by default, `check_patterns`) lints every
-script's pattern and references as described above. It never compiles
-patterns with Python — that is intentional, because Lumiverse uses
-JavaScript syntax such as named captures (`(?<name>...)`).
+For short inline strings, `repair_escapes=true` unwraps regex literals and
+repairs common escape mistakes. The tool reports repairs in `diagnostics`.
+Set `repair_escapes=false` for intentional whitespace and backslashes.
+
+#### Actions and testing
+
+- Use `match_actions` for `move_top`, `move_bottom`, or `repeat_back`. The
+  setting is stored in `metadata.match_actions`. Pass `[]` to clear it.
+  Configure repeat placement with `metadata.repeat_position` (`end`, `start`,
+  `end_nl`, `start_nl`) and choose the original previous match with
+  `metadata.repeat_raw_match=true`.
+- Define interactive display actions with `actions` on create, `updates.actions`
+  on edit, or `actions_file` with a JSON array. An HTML element with
+  `data-regex-action="continue"` pairs with
+  `{"id":"continue","type":"send","content":"Continue via $<route>."}`.
+  `append` adds a prompt modifier. `effects` can set chat state, write a
+  composer draft, or fork the chat. `send` and `append` can also set state.
+  The tools validate action shape and capture references in templates and warn
+  about missing HTML associations or display targets.
+- Run `regex_check_pattern` with the same flags and files before saving. Use
+  `sample_text` for a JavaScript preview and `previous_text` to test
+  `repeat_back`. Find macros compile with placeholder values. Pass the
+  already-expanded find pattern to preview it. Live macro evaluation and
+  action execution occur in Lumiverse.
+- Use `regex_validate` for a saved export. It checks structure, fields,
+  unique IDs, patterns, and capture references. `strict=false` on writes
+  bypasses pattern and capture lint errors. Structural errors still block
+  writes. JavaScript checks use `node` by default, with an osascript compile
+  fallback on macOS. `PRESET_TOOLS_JS` can select another Node-compatible
+  runtime or disable JavaScript checks with `none`.
+
+## Character card authoring
+
+`character_card_create` writes a new Lumiverse-importable v3 JSON card. Supply
+a name, use `fields` for short values, and use `field_files` for long prose or
+structured data. The following call creates `cards/aiko.json` from workspace files.
+
+```json
+{
+  "path": "cards/aiko.json",
+  "name": "Aiko",
+  "fields": { "creator": "My Studio", "tags": ["fantasy"] },
+  "field_files": {
+    "description": "aiko/description.md",
+    "first_mes": "aiko/first-greeting.txt",
+    "alternate_greetings": "aiko/alternate-greetings.json",
+    "character_book": "aiko/lore.json",
+    "extensions.alternate_fields": "aiko/variants.json"
+  },
+  "greeting_titles": { "0": "First Meeting", "1": "At the Station" },
+  "regex_scripts_file": "aiko/regex-scripts.json"
+}
+```
+
+- UTF-8 text files preserve formatting, macros, and backslashes. `.json`
+  files supply complete values, such as a string array for
+  `alternate_greetings` or a lorebook object with `entries` for `character_book`.
+  An alternate field uses a variant array under the field name, with `id`,
+  `label`, and `content` on each variant. Use `extensions.alternate_character_name`
+  to set the separate name Lumiverse uses in prompts.
+- `greeting_titles` uses Lumiverse's indices. `0` is `first_mes`, `1` is
+  the first alternate, and so on. `regex_scripts_file` accepts a standalone
+  Lumiverse regex export. The importer binds those scripts to the character.
+- Use `character_card_set_fields` with `updates`, `field_files`, or both to edit
+  existing flat, v2, or v3 JSON cards. Paths are relative to the card data.
+  `alternate_greetings.0` edits the first alternate in place. When replacing the
+  entire array, review any titles, backgrounds, and bindings indexed by position.
+  Pass a read's `revision` as `expected_revision` for dependent edits.
+- `character_card_validate` reports malformed cards, invalid field types, and
+  malformed embedded lore or alternate fields. Use `character_card_get_summary`
+  with `include_values=false` for a compact inspection. Avatar images and other
+  archive assets can be added in Lumiverse after importing the JSON card.
 
 ## Macro reference digest
 

@@ -1,7 +1,7 @@
 # Lumiverse Macro Reference (LLM Digest)
 
-Generated from `/path/to/Lumiverse` (runtime_registry) at 2026-07-17T04:36:26.898528+00:00.
-Built-in macros: **235**.
+Generated from `Lumiverse staging @ ad9050771b9b` (runtime_registry) at 2026-12-14T06:36:45.333470+00:00.
+Built-in macros: **271**.
 
 This catalog is sourced from the backend macro registry when available, so aliases and descriptions track the actual runtime implementation.
 
@@ -108,15 +108,27 @@ This catalog is sourced from the backend macro registry when available, so alias
 
 ### `{{poss}}`
 - **Aliases:** `{{possessivePronoun}}`, `{{personaPossessivePronoun}}`
-- **Purpose:** Persona possessive pronoun
+- **Purpose:** Persona possessive determiner
 - **Returns:** string
 - **Usage:** `{{poss}}`
+
+### `{{poss_p}}`
+- **Aliases:** `{{possessivePronounStandalone}}`, `{{personaPossessivePronounStandalone}}`
+- **Purpose:** Persona standalone possessive pronoun
+- **Returns:** string
+- **Usage:** `{{poss_p}}`
 
 ### `{{randomTag}}`
 - **Aliases:** `{{random_tag}}`, `{{randomCharTag}}`
 - **Purpose:** Random tag from the character card.
 - **Returns:** string
 - **Usage:** `{{randomTag}}`
+
+### `{{ref}}`
+- **Aliases:** `{{reflexivePronoun}}`, `{{personaReflexivePronoun}}`
+- **Purpose:** Persona reflexive pronoun
+- **Returns:** string
+- **Usage:** `{{ref}}`
 
 ### `{{scenario}}`
 - **Aliases:** `{{charScenario}}`
@@ -194,6 +206,17 @@ This catalog is sourced from the backend macro registry when available, so alias
 - **Purpose:** Name of the sender of the last message
 - **Returns:** string
 - **Usage:** `{{lastMessageName}}`
+
+### `{{lastPreset}}`
+- **Purpose:** Most recent available preset name from the selected assistant swipes. Empty without recorded history.
+- **Returns:** string
+- **Usage:** `{{lastPreset}}`
+
+### `{{lastPresets::[count]::[separator]}}`
+- **Purpose:** Recent preset names from selected assistant swipes, newest first, with repeats. Searches up to 100 attributed responses.
+- **Args:** [count] — Whole number from 0 to 100; [separator] — Join separator; defaults to a newline
+- **Returns:** string
+- **Usage:** `{{lastPresets::[count]::[separator]}}`
 
 ### `{{lastSwipeId}}`
 - **Purpose:** Index of the last swipe on the last message
@@ -287,6 +310,11 @@ This catalog is sourced from the backend macro registry when available, so alias
 - **Returns:** string
 - **Usage:** `{{elseif}}`
 
+### `{{escape}}`
+- **Purpose:** Emit the enclosed text literally — macros inside it do not run.
+- **Returns:** string
+- **Usage:** `{{escape}}`
+
 ### `{{if::condition}}...{{else}}...{{/if}}`
 - **Purpose:** Conditional block.
 - **Returns:** string
@@ -314,6 +342,13 @@ This catalog is sourced from the backend macro registry when available, so alias
 - **Returns:** string
 - **Usage:** `{{outlet::name}}`
 
+### `{{persona_outlet::name}}`
+- **Aliases:** `{{personaOutlet::name}}`
+- **Purpose:** Resolve an enabled persona add-on outlet by name
+- **Args:** name — Outlet name configured on a persona add-on
+- **Returns:** string
+- **Usage:** `{{persona_outlet::name}}`
+
 ### `{{reverse::text}}`
 - **Purpose:** Reverse a string
 - **Args:** text — Text to reverse
@@ -336,6 +371,7 @@ This catalog is sourced from the backend macro registry when available, so alias
 - **Usage:** `{{unless}}`
 
 ### `{{wi_marker}}`
+- **Aliases:** `{{wiMarker}}`
 - **Purpose:** Resolve all activated world-info entries set to 'At Marker' position, joined by double newlines
 - **Returns:** string
 - **Usage:** `{{wi_marker}}`
@@ -414,6 +450,71 @@ This catalog is sourced from the backend macro registry when available, so alias
 - **Purpose:** 'true' if any list item's body (an {{if}}-style condition) is truthy, else ''. Short-circuits.
 - **Returns:** boolean
 - **Usage:** `{{some::list::var::[delimiter]}}...{{/some}}`
+
+## JSON
+
+### `{{jsonBlock::text::[index]}}`
+- **Aliases:** `{{json_block::text::[index]}}`
+- **Purpose:** The JSON inside a <json>…</json> block in the text, as compact JSON. Blocks that are not valid JSON are skipped. Picks the first valid block, or the one at an index (negative counts from the end); empty when there is none.
+- **Args:** text — Text containing <json>…</json> blocks, e.g. {{lastCharMessage}}; [index] — 0-based index among valid blocks; negative counts from the end
+- **Returns:** string
+- **Usage:** `{{jsonBlock::text::[index]}}`
+
+### `{{jsonDelete::json::path}}`
+- **Aliases:** `{{json_delete::json::path}}`
+- **Purpose:** Return the JSON with the value at a path removed (array items are spliced out). A missing path leaves it unchanged.
+- **Args:** json — JSON text, e.g. {{getchatvar::state}}; path — Path such as party[0].name, items[-1] or ["key.with.dots"]
+- **Returns:** string
+- **Usage:** `{{jsonDelete::json::path}}`
+
+### `{{jsonEscape::text}}`
+- **Aliases:** `{{json_escape::text}}`
+- **Purpose:** Escape text for use inside a JSON string: quotes, backslashes, control characters, braces and <. Scoped: {{jsonEscape}}text{{/jsonEscape}}.
+- **Args:** text — Text to escape (or use the scoped body)
+- **Returns:** string
+- **Usage:** `{{jsonEscape::text}}`
+
+### `{{jsonGet::json::[path]}}`
+- **Aliases:** `{{json_get::json::[path]}}`
+- **Purpose:** Read a value from JSON by path. Text comes back as written, numbers and booleans as-is, objects and arrays as compact JSON; null, a missing path, or invalid JSON give an empty result.
+- **Args:** json — JSON text, e.g. {{getchatvar::state}}; [path] — Path such as party[0].name, items[-1] or ["key.with.dots"]; omit for the whole value
+- **Returns:** string
+- **Usage:** `{{jsonGet::json::[path]}}`
+
+### `{{jsonHas::json::path}}`
+- **Aliases:** `{{json_has::json::path}}`
+- **Purpose:** Check whether a path exists in JSON, even when it holds null, false, 0 or an empty string (returns 'true' or 'false').
+- **Args:** json — JSON text, e.g. {{getchatvar::state}}; path — Path such as party[0].name, items[-1] or ["key.with.dots"]
+- **Returns:** boolean
+- **Usage:** `{{jsonHas::json::path}}`
+
+### `{{jsonKeys::json::[path]}}`
+- **Aliases:** `{{json_keys::json::[path]}}`
+- **Purpose:** Comma-separated keys of the object, or indexes of the array, at a path in JSON. Empty for anything else; capped at 1000.
+- **Args:** json — JSON text, e.g. {{getchatvar::state}}; [path] — Path such as party[0].name, items[-1] or ["key.with.dots"]; omit for the whole value
+- **Returns:** string
+- **Usage:** `{{jsonKeys::json::[path]}}`
+
+### `{{jsonLength::json::[path]}}`
+- **Aliases:** `{{json_length::json::[path]}}`
+- **Purpose:** Number of items in the array, keys in the object, or characters in the string at a path in JSON; 0 for anything else or a missing path.
+- **Args:** json — JSON text, e.g. {{getchatvar::state}}; [path] — Path such as party[0].name, items[-1] or ["key.with.dots"]; omit for the whole value
+- **Returns:** integer
+- **Usage:** `{{jsonLength::json::[path]}}`
+
+### `{{jsonPretty::json}}`
+- **Aliases:** `{{json_pretty::json}}`
+- **Purpose:** Format JSON with 2-space indentation. Invalid JSON comes back unchanged.
+- **Args:** json — JSON text, e.g. {{getchatvar::state}}
+- **Returns:** string
+- **Usage:** `{{jsonPretty::json}}`
+
+### `{{jsonSet::json::path::[value]}}`
+- **Aliases:** `{{json_set::json::path::[value]}}`
+- **Purpose:** Return the JSON with a value written at a path, creating missing objects and arrays ([] appends). A value that parses as JSON is stored as JSON, anything else as a string. On failure the JSON comes back unchanged.
+- **Args:** json — JSON text, e.g. {{getchatvar::state}}; path — Path such as party[0].name, items[-1] or ["key.with.dots"]; [value] — Value to write (or use the scoped body)
+- **Returns:** string
+- **Usage:** `{{jsonSet::json::path::[value]}}`
 
 ## Lists
 
@@ -848,6 +949,18 @@ This catalog is sourced from the backend macro registry when available, so alias
 - **Returns:** number
 - **Usage:** `{{round::value::[decimals]}}`
 
+## MCP
+
+### `{{mcpTools}}`
+- **Purpose:** Lists the MCP function names and descriptions available for this generation. Place in a preset block to control its role and position.
+- **Returns:** string
+- **Usage:** `{{mcpTools}}`
+
+### `{{mcpToolsActive}}`
+- **Purpose:** Returns 'yes' when MCP tools are available for this generation, otherwise 'no'.
+- **Returns:** boolean
+- **Usage:** `{{mcpToolsActive}}`
+
 ## Memory
 
 ### `{{arc}}`
@@ -859,7 +972,7 @@ This catalog is sourced from the backend macro registry when available, so alias
 - **Usage:** `{{characterColors}}`
 
 ### `{{cortexActive}}`
-- **Purpose:** Returns 'yes' if the Memory Cortex is enabled and produced results, 'no' otherwise.
+- **Purpose:** Returns 'yes' when this prompt has Memory Cortex content, 'no' otherwise. Checks available context, not the master toggle.
 - **Usage:** `{{cortexActive}}`
 
 ### `{{databank::[count]}}`
@@ -882,7 +995,7 @@ This catalog is sourced from the backend macro registry when available, so alias
 - **Usage:** `{{databankRaw::[count]}}`
 
 ### `{{entities::[count]}}`
-- **Purpose:** Active entity snapshots with facts and relationships from the Memory Cortex.
+- **Purpose:** Active entity snapshots with descriptions and facts from the Memory Cortex. Use {{relationships}} for relationship edges.
 - **Args:** [count] — Max entities to include
 - **Usage:** `{{entities::[count]}}`
 
@@ -1029,12 +1142,12 @@ This catalog is sourced from the backend macro registry when available, so alias
 ## Random
 
 ### `{{pick::item1::item2}}`
-- **Purpose:** Pick a random item from a list of arguments. Stable per evaluation when seeded.
+- **Purpose:** Pick a random item from a ::- or comma-separated list of arguments. Stable per evaluation when seeded.
 - **Returns:** string
 - **Usage:** `{{pick::item1::item2}}`
 
 ### `{{random::item1::item2}}`
-- **Purpose:** Random integer between min and max (inclusive), or pick a random item from a list of strings
+- **Purpose:** Random integer between min and max (inclusive), or pick a random item from a ::- or comma-separated list
 - **Args:** min_or_item1 — Minimum value or first item; max_or_item2 — Maximum value or second item
 - **Returns:** string
 - **Usage:** `{{random::item1::item2}}`
@@ -1078,9 +1191,10 @@ This catalog is sourced from the backend macro registry when available, so alias
 - **Usage:** `{{hasExtension::name}}`
 
 ### `{{hasVar::name}}`
-- **Aliases:** `{{hasPromptVar::name}}`, `{{hasPresetVar::name}}`
-- **Purpose:** Returns 'true' if the named prompt variable is resolvable (runtime, schema, or default), 'false' otherwise.
+- **Aliases:** `{{varexists::name}}`, `{{hasPromptVar::name}}`, `{{hasPresetVar::name}}`
+- **Purpose:** Returns 'true' if a local variable exists or a prompt variable has a configured value or default, 'false' otherwise.
 - **Args:** name — Variable name
+- **Returns:** boolean
 - **Usage:** `{{hasVar::name}}`
 
 ### `{{isMobile}}`
@@ -1124,6 +1238,24 @@ This catalog is sourced from the backend macro registry when available, so alias
 - **Args:** key — Sealed block key
 - **Returns:** string
 - **Usage:** `{{presetBlock::key}}`
+
+### `{{promptBlockDepth}}`
+- **Aliases:** `{{blockDepth}}`, `{{prompt_block_depth}}`
+- **Purpose:** Configured insertion depth of the preset prompt block currently being rendered
+- **Returns:** integer
+- **Usage:** `{{promptBlockDepth}}`
+
+### `{{promptBlockPosition}}`
+- **Aliases:** `{{blockPosition}}`, `{{prompt_block_position}}`
+- **Purpose:** Configured chat position of the preset prompt block currently being rendered
+- **Returns:** string
+- **Usage:** `{{promptBlockPosition}}`
+
+### `{{promptBlockRole}}`
+- **Aliases:** `{{blockRole}}`, `{{prompt_block_role}}`
+- **Purpose:** Configured role of the preset prompt block currently being rendered
+- **Returns:** string
+- **Usage:** `{{promptBlockRole}}`
 
 ### `{{userColorMode}}`
 - **Aliases:** `{{user_color_mode}}`, `{{colorMode}}`, `{{color_mode}}`
@@ -1250,7 +1382,7 @@ This catalog is sourced from the backend macro registry when available, so alias
 
 ### `{{idleDuration}}`
 - **Aliases:** `{{idle_duration}}`
-- **Purpose:** Human-readable time since last message
+- **Purpose:** Human-readable time since the last assistant message
 - **Returns:** string
 - **Usage:** `{{idleDuration}}`
 
@@ -1290,6 +1422,12 @@ This catalog is sourced from the backend macro registry when available, so alias
 - **Returns:** number
 - **Usage:** `{{addchatvar::key::value}}`
 
+### `{{addchatvarkey::key::path::value}}`
+- **Purpose:** Add a number to the value at a path in a chat-scoped persisted variable holding JSON; a missing or null value starts at 0. Returns the new value.
+- **Args:** key — Variable name; path — Path inside the JSON value, e.g. party[0].name, items[-1] or ["key.with.dots"]; value — Number to add
+- **Returns:** number
+- **Usage:** `{{addchatvarkey::key::path::value}}`
+
 ### `{{addgvar::key::value}}`
 - **Aliases:** `{{addglobalvar::key::value}}`
 - **Purpose:** Add a numeric value to a global variable
@@ -1297,11 +1435,24 @@ This catalog is sourced from the backend macro registry when available, so alias
 - **Returns:** number
 - **Usage:** `{{addgvar::key::value}}`
 
+### `{{addgvarkey::key::path::value}}`
+- **Aliases:** `{{addglobalvarkey::key::path::value}}`
+- **Purpose:** Add a number to the value at a path in a global variable holding JSON; a missing or null value starts at 0. Returns the new value.
+- **Args:** key — Variable name; path — Path inside the JSON value, e.g. party[0].name, items[-1] or ["key.with.dots"]; value — Number to add
+- **Returns:** number
+- **Usage:** `{{addgvarkey::key::path::value}}`
+
 ### `{{addvar::key::value}}`
 - **Purpose:** Add a numeric value to a local variable
 - **Args:** key — Variable name; value — Number to add
 - **Returns:** number
 - **Usage:** `{{addvar::key::value}}`
+
+### `{{addvarkey::key::path::value}}`
+- **Purpose:** Add a number to the value at a path in a local variable holding JSON; a missing or null value starts at 0. Returns the new value.
+- **Args:** key — Variable name; path — Path inside the JSON value, e.g. party[0].name, items[-1] or ["key.with.dots"]; value — Number to add
+- **Returns:** number
+- **Usage:** `{{addvarkey::key::path::value}}`
 
 ### `{{decchatvar::key}}`
 - **Purpose:** Decrement a chat-scoped persisted variable by 1
@@ -1329,12 +1480,25 @@ This catalog is sourced from the backend macro registry when available, so alias
 - **Returns:** string
 - **Usage:** `{{deletechatvar::key}}`
 
+### `{{deletechatvarkey::key::path}}`
+- **Purpose:** Delete the value at a path in a chat-scoped persisted variable holding JSON (array items are spliced out)
+- **Args:** key — Variable name; path — Path inside the JSON value, e.g. party[0].name, items[-1] or ["key.with.dots"]
+- **Returns:** string
+- **Usage:** `{{deletechatvarkey::key::path}}`
+
 ### `{{deletegvar::key}}`
 - **Aliases:** `{{flushgvar::key}}`, `{{flushglobalvar::key}}`, `{{deleteglobalvar::key}}`
 - **Purpose:** Delete a global variable
 - **Args:** key — Variable name
 - **Returns:** string
 - **Usage:** `{{deletegvar::key}}`
+
+### `{{deletegvarkey::key::path}}`
+- **Aliases:** `{{deleteglobalvarkey::key::path}}`
+- **Purpose:** Delete the value at a path in a global variable holding JSON (array items are spliced out)
+- **Args:** key — Variable name; path — Path inside the JSON value, e.g. party[0].name, items[-1] or ["key.with.dots"]
+- **Returns:** string
+- **Usage:** `{{deletegvarkey::key::path}}`
 
 ### `{{deletevar::key}}`
 - **Aliases:** `{{flushvar::key}}`
@@ -1343,11 +1507,23 @@ This catalog is sourced from the backend macro registry when available, so alias
 - **Returns:** string
 - **Usage:** `{{deletevar::key}}`
 
+### `{{deletevarkey::key::path}}`
+- **Purpose:** Delete the value at a path in a local variable holding JSON (array items are spliced out)
+- **Args:** key — Variable name; path — Path inside the JSON value, e.g. party[0].name, items[-1] or ["key.with.dots"]
+- **Returns:** string
+- **Usage:** `{{deletevarkey::key::path}}`
+
 ### `{{getchatvar::key}}`
 - **Purpose:** Get a chat-scoped persisted variable value
 - **Args:** key — Variable name
 - **Returns:** string
 - **Usage:** `{{getchatvar::key}}`
+
+### `{{getchatvarkey::key::[path]}}`
+- **Purpose:** Read a value by path from a chat-scoped persisted variable holding JSON. Text comes back as written, objects and arrays as JSON; a missing variable or path gives an empty result.
+- **Args:** key — Variable name; [path] — Path inside the JSON value, e.g. party[0].name, items[-1] or ["key.with.dots"]; omit for the whole value
+- **Returns:** string
+- **Usage:** `{{getchatvarkey::key::[path]}}`
 
 ### `{{getgvar::key}}`
 - **Aliases:** `{{getglobalvar::key}}`
@@ -1356,11 +1532,25 @@ This catalog is sourced from the backend macro registry when available, so alias
 - **Returns:** string
 - **Usage:** `{{getgvar::key}}`
 
+### `{{getgvarkey::key::[path]}}`
+- **Aliases:** `{{getglobalvarkey::key::[path]}}`, `{{getglobalvarindex::key::[path]}}`
+- **Purpose:** Read a value by path from a global variable holding JSON. Text comes back as written, objects and arrays as JSON; a missing variable or path gives an empty result.
+- **Args:** key — Variable name; [path] — Path inside the JSON value, e.g. party[0].name, items[-1] or ["key.with.dots"]; omit for the whole value
+- **Returns:** string
+- **Usage:** `{{getgvarkey::key::[path]}}`
+
 ### `{{getvar::key}}`
 - **Purpose:** Get a local (chat-scoped) variable value
 - **Args:** key — Variable name
 - **Returns:** string
 - **Usage:** `{{getvar::key}}`
+
+### `{{getvarkey::key::[path]}}`
+- **Aliases:** `{{getvarindex::key::[path]}}`
+- **Purpose:** Read a value by path from a local variable holding JSON. Text comes back as written, objects and arrays as JSON; a missing variable or path gives an empty result.
+- **Args:** key — Variable name; [path] — Path inside the JSON value, e.g. party[0].name, items[-1] or ["key.with.dots"]; omit for the whole value
+- **Returns:** string
+- **Usage:** `{{getvarkey::key::[path]}}`
 
 ### `{{haschatvar::key}}`
 - **Purpose:** Check if a chat-scoped persisted variable exists (returns 'true' or 'false')
@@ -1368,12 +1558,31 @@ This catalog is sourced from the backend macro registry when available, so alias
 - **Returns:** boolean
 - **Usage:** `{{haschatvar::key}}`
 
+### `{{haschatvarkey::key::path}}`
+- **Purpose:** Check whether a path exists in a chat-scoped persisted variable holding JSON (returns 'true' or 'false')
+- **Args:** key — Variable name; path — Path inside the JSON value, e.g. party[0].name, items[-1] or ["key.with.dots"]
+- **Returns:** boolean
+- **Usage:** `{{haschatvarkey::key::path}}`
+
 ### `{{hasgvar::key}}`
 - **Aliases:** `{{hasglobalvar::key}}`, `{{gvarexists::key}}`
 - **Purpose:** Check if a global variable exists (returns 'true' or 'false')
 - **Args:** key — Variable name
 - **Returns:** boolean
 - **Usage:** `{{hasgvar::key}}`
+
+### `{{hasgvarkey::key::path}}`
+- **Aliases:** `{{hasglobalvarkey::key::path}}`
+- **Purpose:** Check whether a path exists in a global variable holding JSON (returns 'true' or 'false')
+- **Args:** key — Variable name; path — Path inside the JSON value, e.g. party[0].name, items[-1] or ["key.with.dots"]
+- **Returns:** boolean
+- **Usage:** `{{hasgvarkey::key::path}}`
+
+### `{{hasvarkey::key::path}}`
+- **Purpose:** Check whether a path exists in a local variable holding JSON (returns 'true' or 'false')
+- **Args:** key — Variable name; path — Path inside the JSON value, e.g. party[0].name, items[-1] or ["key.with.dots"]
+- **Returns:** boolean
+- **Usage:** `{{hasvarkey::key::path}}`
 
 ### `{{incchatvar::key}}`
 - **Purpose:** Increment a chat-scoped persisted variable by 1
@@ -1406,6 +1615,12 @@ This catalog is sourced from the backend macro registry when available, so alias
 - **Returns:** string
 - **Usage:** `{{setchatvar::key::value}}`
 
+### `{{setchatvarkey::key::path::[value]}}`
+- **Purpose:** Write a value by path into a chat-scoped persisted variable holding JSON, creating the variable and any missing objects or arrays ([] appends). A value that parses as JSON is stored as JSON, anything else as a string.
+- **Args:** key — Variable name; path — Path inside the JSON value, e.g. party[0].name, items[-1] or ["key.with.dots"]; [value] — Value to write (or use the scoped body)
+- **Returns:** string
+- **Usage:** `{{setchatvarkey::key::path::[value]}}`
+
 ### `{{setgvar::key::value}}`
 - **Aliases:** `{{setglobalvar::key::value}}`
 - **Purpose:** Set a global variable
@@ -1413,8 +1628,30 @@ This catalog is sourced from the backend macro registry when available, so alias
 - **Returns:** string
 - **Usage:** `{{setgvar::key::value}}`
 
+### `{{setgvarkey::key::path::[value]}}`
+- **Aliases:** `{{setglobalvarkey::key::path::[value]}}`, `{{setglobalvarindex::key::path::[value]}}`
+- **Purpose:** Write a value by path into a global variable holding JSON, creating the variable and any missing objects or arrays ([] appends). A value that parses as JSON is stored as JSON, anything else as a string.
+- **Args:** key — Variable name; path — Path inside the JSON value, e.g. party[0].name, items[-1] or ["key.with.dots"]; [value] — Value to write (or use the scoped body)
+- **Returns:** string
+- **Usage:** `{{setgvarkey::key::path::[value]}}`
+
 ### `{{setvar::key::value}}`
 - **Purpose:** Set a local variable (returns empty string)
 - **Args:** key — Variable name; value — Value to set
 - **Returns:** string
 - **Usage:** `{{setvar::key::value}}`
+
+### `{{setvarkey::key::path::[value]}}`
+- **Aliases:** `{{setvarindex::key::path::[value]}}`
+- **Purpose:** Write a value by path into a local variable holding JSON, creating the variable and any missing objects or arrays ([] appends). A value that parses as JSON is stored as JSON, anything else as a string.
+- **Args:** key — Variable name; path — Path inside the JSON value, e.g. party[0].name, items[-1] or ["key.with.dots"]; [value] — Value to write (or use the scoped body)
+- **Returns:** string
+- **Usage:** `{{setvarkey::key::path::[value]}}`
+
+## Web Search
+
+### `{{webSearchContext}}`
+- **Aliases:** `{{web_search_context}}`
+- **Purpose:** Placement slot for results from a primary-generation web search. Empty unless the model calls web_search; otherwise uses the current prompt block's role and position.
+- **Returns:** string
+- **Usage:** `{{webSearchContext}}`

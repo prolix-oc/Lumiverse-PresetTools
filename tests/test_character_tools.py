@@ -4,6 +4,7 @@ import unittest
 from pathlib import Path
 
 from preset_tools.mcp_server import (
+    character_card_create,
     character_card_field_stats,
     character_card_get_field,
     character_card_get_summary,
@@ -11,6 +12,7 @@ from preset_tools.mcp_server import (
     character_card_set_field,
     character_card_set_fields,
     character_card_validate,
+    regex_create_script,
 )
 
 
@@ -44,6 +46,132 @@ def _sample_card(**overrides) -> dict:
 
 
 class CharacterCardToolsTest(unittest.IsolatedAsyncioTestCase):
+    async def test_create_card_with_file_payloads_and_lumiverse_bundle(self) -> None:
+        with tempfile.TemporaryDirectory(dir=Path.cwd()) as tmpdir:
+            base = Path(tmpdir)
+            output = base / "card.json"
+            description = base / "description.txt"
+            greetings = base / "greetings.json"
+            lore = base / "lore.json"
+            regex = base / "regex.json"
+            alternates = base / "variants.json"
+            exact = "{{char}} describes café lore.\r\nLiteral \\n stays.\r\n"
+            description.write_bytes(exact.encode("utf-8"))
+            greetings.write_text(json.dumps(["Second greeting!"]), encoding="utf-8")
+            lore.write_text(json.dumps({"name": "Locations", "entries": [
+                {"keys": ["station"], "content": "A foggy station", "enabled": True},
+            ]}), encoding="utf-8")
+            variants = {"description": [{"id": "future", "label": "Time skip", "content": "Older."}]}
+            alternates.write_text(json.dumps(variants), encoding="utf-8")
+            created_regex = json.loads(await regex_create_script(
+                str(regex), "Cleanup", "cleanup", "<note>.*?</note>", "", container="standalone",
+            ))
+            self.assertTrue(created_regex["ok"], created_regex)
+
+            result = json.loads(await character_card_create(
+                str(output), "  Aiko  ", fields={"first_mes": "Hello!", "tags": ["fantasy"]},
+                field_files={"description": str(description), "alternate_greetings": str(greetings),
+                             "character_book": str(lore), "extensions.alternate_fields": str(alternates)},
+                greeting_titles={0: "First Meeting", 1: "Second Meeting"}, regex_scripts_file=str(regex),
+            ))
+            self.assertTrue(result["ok"], result)
+            self.assertNotIn(exact, str(result))
+            self.assertIn("revision", result["result"])
+            card = json.loads(output.read_text(encoding="utf-8"))
+            self.assertEqual(card["spec_version"], "3.0")
+            data = card["data"]
+            self.assertEqual(data["name"], "Aiko")
+            self.assertEqual(data["description"], exact)
+            self.assertEqual(data["group_only_greetings"], [])
+            self.assertEqual(data["character_book"]["entries"][0]["keys"], ["station"])
+            ext = data["extensions"]
+            self.assertEqual(ext["alternate_fields"], variants)
+            self.assertEqual(ext["lumiverse_modules"]["regex_scripts"][0]["script_id"], "cleanup")
+            titles = ext["greeting_tools"]
+            self.assertEqual(titles["mainGreeting"]["title"], "First Meeting")
+            self.assertEqual(titles["greetings"][titles["indexMap"]["0"]]["title"], "Second Meeting")
+
+            before = output.read_bytes()
+            collision = json.loads(await character_card_create(str(output), "New name"))
+            self.assertFalse(collision["ok"])
+            self.assertEqual(output.read_bytes(), before)
+
+    async def test_create_rejects_invalid_or_conflicting_fields(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            base = Path(tmpdir)
+            file = base / "greetings.json"
+            file.write_text('["Greeting", 123]', encoding="utf-8")
+            output = base / "card.json"
+            invalid = json.loads(await character_card_create(
+                str(output), "Name", field_files={"alternate_greetings": str(file)},
+            ))
+            self.assertFalse(invalid["ok"])
+            self.assertIn("'alternate_greetings' must be an array of strings", invalid["detail"]["errors"])
+            self.assertFalse(output.exists())
+            duplicate = json.loads(await character_card_create(
+                str(output), "Name", fields={"description": "inline"}, field_files={"description": str(file)},
+            ))
+            self.assertFalse(duplicate["ok"])
+            self.assertIn("Choose one input source", duplicate["error"])
+            self.assertFalse(output.exists())
+
+    async def test_edit_flat_and_wrapped_cards_without_converting_them(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            base = Path(tmpdir)
+            text = base / "alternate.txt"
+            text.write_bytes(b"New greeting\r\n{{user}}!")
+            for spec in ("flat", "chara_card_v2"):
+                with self.subTest(spec=spec):
+                    path = base / f"{spec}.json"
+                    data = {"name": "Original", "alternate_greetings": ["Greeting"], "unknown": {"keep": True}}
+                    card = data if spec == "flat" else {"spec": spec, "spec_version": "2.0", "data": data, "custom": 42}
+                    path.write_text(json.dumps(card), encoding="utf-8-sig")
+                    summary = json.loads(await character_card_get_summary(str(path), include_values=False))
+                    self.assertEqual(summary["result"]["format"], spec)
+                    self.assertNotIn("value", summary["result"]["summary"]["alternate_greetings"])
+                    expected_revision = summary["result"]["revision"]
+
+                    result = json.loads(await character_card_set_fields(
+                        str(path), field_files={"alternate_greetings.0": str(text)}, expected_revision=expected_revision,
+                    ))
+                    self.assertTrue(result["ok"], result)
+                    data["alternate_greetings"][0] = "New greeting\r\n{{user}}!"
+                    self.assertEqual(json.loads(path.read_text(encoding="utf-8")), card)
+
+                    value = json.loads(await character_card_get_field(str(path), "alternate_greetings.0"))
+                    self.assertEqual(value["result"]["value"], data["alternate_greetings"][0])
+                    stale = json.loads(await character_card_set_field(
+                        str(path), "name", "Stale", expected_revision=expected_revision,
+                    ))
+                    self.assertEqual(stale["error"], "RevisionConflict")
+
+    async def test_invalid_batch_leaves_card_unchanged(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            path = Path(tmpdir) / "card.json"
+            before = json.dumps(_sample_card()).encode()
+            path.write_bytes(before)
+            response = json.loads(await character_card_set_fields(
+                str(path), updates={"description": "Edited", "first_mes": ["Wrong type"]},
+            ))
+            self.assertFalse(response["ok"])
+            self.assertIn("'first_mes' must be a string", response["detail"]["errors"])
+            self.assertEqual(path.read_bytes(), before)
+
+    async def test_validate_reports_bad_wrappers_and_malformed_variants(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            path = Path(tmpdir) / "card.json"
+            for card in (
+                [1, 2], {"spec": "chara_card_v3", "data": []}, _sample_card(name="   "),
+                _sample_card(extensions={"alternate_fields": {"description": [{}]}}),
+                _sample_card(extensions={"custom": {"invalid_number": float("inf")}}),
+                _sample_card(character_book={"entries": ["wrong"]}),
+            ):
+                with self.subTest(card=card):
+                    path.write_text(json.dumps(card), encoding="utf-8")
+                    response = json.loads(await character_card_validate(str(path)))
+                    self.assertTrue(response["ok"], response)
+                    self.assertFalse(response["result"]["ok"])
+
     async def test_validate_passes_for_good_card(self) -> None:
         with tempfile.TemporaryDirectory(dir=Path.cwd()) as tmpdir:
             path = Path(tmpdir) / "card.json"
